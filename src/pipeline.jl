@@ -162,7 +162,7 @@ and stratifies event pairs into 4 biological demographic categories.
 - `verbose::Bool`: Enable progress and summary console output (default `true`).
 - `pre_mapped`: Optional pre-computed mesh NamedTuple to bypass regeneration.
 - `tagging_file`, `hsi_file`, `sppoly_file`, `surveydata_file`: dataset inputs.
-  Defaults to the repository directory `docs/movement/data`.
+  Defaults to the repository directory `inputs/`.
 
 # Returns
 - `NamedTuple` containing:

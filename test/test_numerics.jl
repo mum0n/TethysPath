@@ -260,7 +260,7 @@ include("test_fixtures.jl")
     @testset "Notes field-mapping contract" begin
         # Regression guard for the documentation's field mappings against the
         # checkpoint schema written by src/pipeline.jl. The textual contract
-        # entries must stay in lock-step with docs/snowcrab_movement_connectivity_research_document.md;
+        # entries must stay in lock-step with TethysPath.md;
         # the execution checks below run only when the checkpoint exists.
         nb_path = joinpath(@__DIR__, "..", "docs", "snowcrab_movement_connectivity_research_document.md")
         notebook_checks = [

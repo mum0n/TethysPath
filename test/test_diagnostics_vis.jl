@@ -27,7 +27,7 @@ include("test_fixtures.jl")
 
     # Posterior Path Ensemble Panel
     # Interactive visualisations and Leaflet maps were removed from the package
-    # (results inspection is documented in docs/snowcrab_movement_connectivity_research_document.md).
+    # (results inspection is documented in TethysPath.md).
 
     # Trait-Movement Associations OLS (without endpoint efficiency/tortuosity)
     obs_df = DataFrame(tag_id = 1:10, carapace_width = [95.0, 102.0, 108.0, 115.0, 120.0, 125.0, 130.0, 135.0, 140.0, 145.0])

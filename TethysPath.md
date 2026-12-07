@@ -8,20 +8,13 @@ subtitle: >
   Empirical Synthesis for TethysPath.jl
 author: "TethysPath Group"
 date: "2026-11-27"
-format:
-  html:
-    toc: true
-    toc-depth: 4
-    number-sections: true
-    code-fold: show
-    code-summary: "Show Julia Code"
-    theme: cosmo
-    highlight-style: github
-  pdf:
-    toc: true
-    number-sections: true
-    latex-engine: lualatex
 bibliography: references.bib
+link-citations: true
+toc: true
+toc-depth: 3
+numbersections: true
+documentclass: article
+geometry: margin=1in
 ---
 
 # Abstract
@@ -346,7 +339,7 @@ julia --project=. TethysPathRun.jl --config=configs/snowcrab.toml --figures-only
 Pipeline outputs written to `../lakehouse/TethysPath/` include:
 
 - `movement_checkpoint.zarr` (Phases 1-3) and `movement_results_checkpoint.zarr` (Phases 1-6).
-- `movement_dashboard.html` (`~77 KB` shell) and `movement_dashboard.data.zz` (`~704 KB` RFC 1950 zlib-compressed JSON sidecar; see [github_pages.md](github_pages.md) for local HTTP and GitHub Pages `gh-pages` deployment). The dashboard opens on **Smoothed Trajectories** (all $5{,}066$ events as loop-free `5`-knot marine splines colour-coded by time between mark and recapture, with green Mark/Release points, gold Recapture stars, movement-direction arrowheads, left-docked legends/controls, and click-map highlighting defaulting to `Nearest Marks / Releases`), followed by **Paths & HSI**, **Corridors**, **Directed Flux & Bottlenecks**, **Corridor Canalization**, **1-Yr Effective Dispersal** ($A_{\text{eff}}(u) = \exp(H(\mathbf{P}^{365}_{u,\cdot})) A_{\text{cell}}$ in $\text{km}^2$), **Compass Bearing Roses (100 km)**, **Circuit Flow** (interior $\hat{\gamma}$-calibrated Kirchhoff current on a `log_p99` scale with robust top-5% pinch-points), **Agent Space-Use**, **Tessellation & Depth**, **Path Analysis & Diagnostics**, and **Posterior Predictive (PPC)**. Every map panel includes a concise general-audience interpretation block, an interactive hover-over colour-scale readout (matching linear, square-root, or logarithmic transforms), and a per-panel background tessellation toggle; every report card includes a plain-language caption.
+- `movement_dashboard.html` (`~77 KB` shell) and `movement_dashboard.data.zz` (`~704 KB` RFC 1950 zlib-compressed JSON sidecar; see [README.md](README.md) for local HTTP viewing and GitHub Pages `gh-pages` deployment). The dashboard opens on **Smoothed Trajectories** (all $5{,}066$ events as loop-free `5`-knot marine splines colour-coded by time between mark and recapture, with green Mark/Release points, gold Recapture stars, movement-direction arrowheads, left-docked legends/controls, and click-map highlighting defaulting to `Nearest Marks / Releases`), followed by **Paths & HSI**, **Corridors**, **Directed Flux & Bottlenecks**, **Corridor Canalization**, **1-Yr Effective Dispersal** ($A_{\text{eff}}(u) = \exp(H(\mathbf{P}^{365}_{u,\cdot})) A_{\text{cell}}$ in $\text{km}^2$), **Compass Bearing Roses (100 km)**, **Circuit Flow** (interior $\hat{\gamma}$-calibrated Kirchhoff current on a `log_p99` scale with robust top-5% pinch-points), **Agent Space-Use**, **Tessellation & Depth**, **Path Analysis & Diagnostics**, and **Posterior Predictive (PPC)**. Every map panel includes a concise general-audience interpretation block, an interactive hover-over colour-scale readout (matching linear, square-root, or logarithmic transforms), and a per-panel background tessellation toggle; every report card includes a plain-language caption.
 - `movement_stats.toml`, `acoustic_vs_trap_inference.csv`, `gradient_taxis_summary.csv`, `spatial_bearing_roses_100km.csv`, `corridor_canalization_summary.csv`, `effective_dispersal_1yr.csv`, `stock_connectivity_summary.csv`, `stock_connectivity_credible_intervals.csv`, `movement_path_metrics.csv`, `movement_agent_space_use.csv`, and `posterior_predictive_summary.txt`.
 
 Inspecting stored Zarr checkpoints in Julia without re-running MCMC:
@@ -370,6 +363,31 @@ n_bottlenecks = count(path_res.domain_bottlenecks.bottleneck_mask)
 n_pinch       = count(diagnostics.circuit.pinch_mask)
 ppc_summary   = validation.posterior_predictive.summary
 ```
+
+## A.4. Figures, Media, and Build Targets
+
+The manuscript and its figures are built from the repository root. `TethysPath.md`
+and `references.bib` live at the root, and generated figures, dashboards, and
+summary tables are written to `media/`, the `Makefile`'s default `OUTPUT_DIR`:
+
+```powershell
+make            # build TethysPath.pdf
+make pdf        # build TethysPath.pdf
+make html       # standalone HTML with MathJax
+make docx       # Word version
+make epub       # EPUB version
+make run        # full pipeline into media/
+make figures    # re-render dashboards and figures from the saved checkpoint
+```
+
+`make run` executes all six phases and writes the Zarr checkpoints, CSV tables,
+TOML summary, and Leaflet dashboard into `media/`. `make figures` skips
+recomputation and regenerates the visual artifacts from
+`media/movement_results_checkpoint.zarr`, so a prior `make run` is required. Set
+`OUTPUT_DIR` to redirect either target, for example
+`make run OUTPUT_DIR=../lakehouse/TethysPath`. The manuscript targets (`pdf`,
+`html`, `docx`, `epub`) use pandoc with `--citeproc` and `references.bib`, and do
+not depend on the pipeline outputs.
 
 ---
 
