@@ -364,5 +364,67 @@ include("test_fixtures.jl")
     @test !occursin("Step Entropy", raw_sidecar)
     @test !occursin("liberty", lowercase(raw_sidecar))
 
+    # Regression tests from crit.txt:
+    # 1. Kernel row-stochasticity & kstep_transition_cache exactness vs naive P^k
+    P_check = build_sparse_transition_kernel(
+        loaded_diag.W, loaded_diag.hsi_vec, 2.0, 0.65, 0.75, loaded_diag.land_mask
+    )
+    for u in 1:size(P_check, 1)
+        @test isapprox(sum(P_check[u, :]), 1.0; atol = 1e-12)
+    end
+    P_dense = Matrix(P_check)
+    P3_naive = P_dense^3
+    kc3 = kstep_transition_cache(sparse(P_check'), [1, 2], [3, 2])
+    @test isapprox(kc3[(1, 3)], P3_naive[1, :]; atol = 1e-12)
+    @test isapprox(kc3[(2, 2)], (P_dense^2)[2, :]; atol = 1e-12)
+
+    # 2. Tag-inverse weighting sums to number of unique tags
+    tw = tag_inverse_weights(["T1", "T1", "T1", "T2", "T3", "T3"])
+    @test isapprox(sum(tw), 3.0; atol = 1e-12)
+    @test tw[1] ≈ 1.0 / 3.0 && tw[4] ≈ 1.0 && tw[5] ≈ 0.5
+
+    # 3. Multi-chain adaptive RAM MCMC & split-Rhat / ESS diagnostics
+    chn_ram = sample_adaptive_movement_mcmc(
+        Int.(obs_diag.release), Int.(obs_diag.recapture), max.(1, Int.(round.(obs_diag.k))),
+        loaded_diag.W, loaded_diag.hsi_vec, loaded_diag.land_mask;
+        obs_weights = tag_inverse_weights(obs_diag.tagid),
+        n_samples = 40, n_warmup = 20, n_chains = 2, seed = 7
+    )
+    @test size(chn_ram) == (40, 5, 2)
+    cdiag = compute_chain_diagnostics(chn_ram)
+    @test cdiag.n_chains == 2
+    @test cdiag.n_total_draws == 80
+    @test isfinite(cdiag.rhat_max) && cdiag.rhat_max >= 1.0
+    @test isfinite(cdiag.ess_min) && cdiag.ess_min > 0.0
+
+    # 4. Midpoint season assignment from decimal year (March -> September = Q2, not Q1)
+    q_mid, d_mid = TethysPath._interval_midpoint_quarter(
+        (rel_time = 2020.18, rec_time = 2020.70, k = 190),
+        ["Q1 (Winter)", "Q2 (Spring)", "Q3 (Summer)", "Q4 (Autumn)"]
+    )
+    @test q_mid == "Q2 (Spring)"
+    @test d_mid ≈ 190.0
+
+    # 5. Connectivity row normalization & HSI-fixed vs HSI-propagated credible intervals
+    conn_test = TethysPath.compute_stock_connectivity_matrix(
+        loaded_diag, kernels_conn0, TethysPathConfig(; verbose = false)
+    )
+    for r in 1:conn_test.n_regions
+        @test isapprox(sum(conn_test.connectivity_matrix[r, :]), 1.0; atol = 1e-10)
+        @test isapprox(sum(conn_test.area_weighted_matrix[r, :]), 1.0; atol = 1e-10)
+        @test isapprox(sum(conn_test.diffusion_only_matrix[r, :]), 1.0; atol = 1e-10)
+        @test isapprox(sum(conn_test.taxis_only_matrix[r, :]), 1.0; atol = 1e-10)
+    end
+    ci_fixed = TethysPath.compute_connectivity_credible_intervals(
+        loaded_diag, (models = Dict(), chains = Dict()), kernels_conn0,
+        TethysPathConfig(; propagate_hsi_error = false, verbose = false), conn_test.region_map
+    )
+    ci_prop = TethysPath.compute_connectivity_credible_intervals(
+        loaded_diag, (models = Dict(), chains = Dict()), kernels_conn0,
+        TethysPathConfig(; propagate_hsi_error = true, hsi_se = 0.08, verbose = false), conn_test.region_map
+    )
+    @test !ci_fixed.hsi_propagated
+    @test ci_prop.hsi_propagated
+
     rm(tmp_assim; recursive = true, force = true)
 end

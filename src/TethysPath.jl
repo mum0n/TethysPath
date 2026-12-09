@@ -74,6 +74,10 @@ export
 
     # Probabilistic Turing Models & Kernels
     pure_telemetry_turing_model,
+    tag_inverse_weights,
+    log_movement_likelihood,
+    sample_adaptive_movement_mcmc,
+    compute_chain_diagnostics,
     build_sparse_transition_kernel,
     kstep_transition_cache,
     movement_alpha_rho,
@@ -100,6 +104,7 @@ export
     analyze_gradient_taxis_projections,
     compute_corridor_canalization,
     fit_datasource_stratified_kernels,
+    cross_validate_movement_model,
 
     # Circuit Theory Connectivity
     build_circuit_laplacian,

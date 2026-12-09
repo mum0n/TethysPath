@@ -5051,6 +5051,64 @@ Quantifies bathymetric displacement ``\\Delta z = z_{\\text{rec}} - z_{\\text{re
 across all mark-recapture observations, stratified by carapace-width class, shell
 condition (`cc`), and release season, with a two-sided t-test against ``\\Delta z = 0``.
 """
+function _interval_midpoint_quarter(row, q_names::Vector{String})::Tuple{String, Float64}
+    has_rt = hasproperty(row, :rel_time) && !ismissing(row.rel_time) && isfinite(Float64(row.rel_time))
+    dur_days = if hasproperty(row, :k) && !ismissing(row.k) && isfinite(Float64(row.k))
+        Float64(row.k)
+    elseif has_rt && hasproperty(row, :rec_time) && !ismissing(row.rec_time) && isfinite(Float64(row.rec_time))
+        max(0.0, (Float64(row.rec_time) - Float64(row.rel_time)) * 365.25)
+    else
+        NaN
+    end
+    has_rt || return ("Unknown", dur_days)
+    t_rel = Float64(row.rel_time)
+    t_mid = if hasproperty(row, :rec_time) && !ismissing(row.rec_time) && isfinite(Float64(row.rec_time))
+        0.5 * (t_rel + Float64(row.rec_time))
+    elseif isfinite(dur_days)
+        t_rel + 0.5 * (dur_days / 365.25)
+    else
+        t_rel
+    end
+    mo = clamp(Int(fld((t_mid - floor(Int, t_mid)) * 12.0, 1.0)) + 1, 1, 12)
+    return (q_names[div(mo - 1, 3) + 1], dur_days)
+end
+
+function _tag_clustered_bootstrap_mean_p(
+    vals::Vector{Float64},
+    tags::Vector{String};
+    n_boot::Int = 1000,
+    seed::Int = 42
+)::Tuple{Int, Int, Float64, Float64, Float64}
+    by_tag = Dict{String, Vector{Float64}}()
+    for (v, tid) in zip(vals, tags)
+        isfinite(v) || continue
+        push!(get!(by_tag, tid, Float64[]), v)
+    end
+    n_obs = sum(length, values(by_tag); init = 0)
+    n_tags = length(by_tag)
+    n_obs == 0 && return (0, 0, NaN, 0.0, 1.0)
+    # Tag-level means give each individual equal weight and eliminate repeated-detection pseudo-replication
+    tag_means = Float64[mean(vs) for vs in values(by_tag)]
+    mu = mean(tag_means)
+    n_tags < 3 && return (n_obs, n_tags, mu, 0.0, 1.0)
+    se = std(tag_means) / sqrt(n_tags)
+    t_val = se > 1e-12 ? mu / se : 0.0
+    rng = MersenneTwister(seed)
+    n_le = 0
+    n_ge = 0
+    for _ in 1:n_boot
+        s = 0.0
+        @inbounds for _ in 1:n_tags
+            s += tag_means[rand(rng, 1:n_tags)]
+        end
+        mb = s / n_tags
+        mb <= 0.0 && (n_le += 1)
+        mb >= 0.0 && (n_ge += 1)
+    end
+    p_boot = clamp(2.0 * (min(n_le, n_ge) + 1.0) / (n_boot + 1.0), 0.0, 1.0)
+    return (n_obs, n_tags, mu, t_val, p_boot)
+end
+
 function analyze_bathymetric_migration(
     obs_df::DataFrame,
     loaded::NamedTuple
@@ -5059,22 +5117,24 @@ function analyze_bathymetric_migration(
     depths = hasproperty(loaded, :resharded_depths) && loaded.resharded_depths !== nothing ?
         Float64.(loaded.resharded_depths) : Float64[]
     (n_obs == 0 || isempty(depths)) && return (
-        n_obs = 0, mean_dz_m = NaN, median_dz_m = NaN, pct_deeper = 0.0,
+        n_obs = 0, n_tags = 0, mean_dz_m = NaN, median_dz_m = NaN, pct_deeper = 0.0,
         pct_shallower = 0.0, t_stat = 0.0, p_val = 1.0,
         by_size = DataFrame(), by_cc = DataFrame(), by_season = DataFrame()
     )
 
-    dz_v = Float64[]
-    cw_v = Float64[]
-    cc_v = String[]
-    q_v  = String[]
+    dz_v  = Float64[]
+    cw_v  = Float64[]
+    cc_v  = String[]
+    q_v   = String[]
+    dur_v = Float64[]
+    tag_v = String[]
 
     q_names = ["Q1 (Winter)", "Q2 (Spring)", "Q3 (Summer)", "Q4 (Autumn)"]
-    has_cw = hasproperty(obs_df, :cw)
-    has_cc = hasproperty(obs_df, :cc)
-    has_rt = hasproperty(obs_df, :rel_time)
+    has_cw  = hasproperty(obs_df, :cw)
+    has_cc  = hasproperty(obs_df, :cc)
+    has_tid = hasproperty(obs_df, :tagid)
 
-    for r in eachrow(obs_df)
+    for (r_idx, r) in enumerate(eachrow(obs_df))
         u1, u2 = Int(r.release), Int(r.recapture)
         (1 <= u1 <= length(depths) && 1 <= u2 <= length(depths)) || continue
         d1, d2 = depths[u1], depths[u2]
@@ -5083,26 +5143,20 @@ function analyze_bathymetric_migration(
         push!(cw_v, has_cw && !ismissing(r.cw) && isfinite(Float64(r.cw)) ? Float64(r.cw) : NaN)
         cc_raw = has_cc && !ismissing(r.cc) ? strip(string(r.cc)) : "unknown"
         push!(cc_v, isempty(cc_raw) || lowercase(cc_raw) in ("missing", "none") ? "unknown" : cc_raw)
-        if has_rt && !ismissing(r.rel_time) && isfinite(Float64(r.rel_time))
-            t = Float64(r.rel_time)
-            mo = clamp(Int(fld((t - floor(Int, t)) * 12.0, 1.0)) + 1, 1, 12)
-            push!(q_v, q_names[div(mo - 1, 3) + 1])
-        else
-            push!(q_v, "Unknown")
-        end
+        ql, dd = _interval_midpoint_quarter(r, q_names)
+        push!(q_v, ql)
+        push!(dur_v, dd)
+        push!(tag_v, has_tid ? string(r.tagid) : string(r_idx))
     end
 
     n_valid = length(dz_v)
     n_valid == 0 && return (
-        n_obs = 0, mean_dz_m = NaN, median_dz_m = NaN, pct_deeper = 0.0,
+        n_obs = 0, n_tags = 0, mean_dz_m = NaN, median_dz_m = NaN, pct_deeper = 0.0,
         pct_shallower = 0.0, t_stat = 0.0, p_val = 1.0,
         by_size = DataFrame(), by_cc = DataFrame(), by_season = DataFrame()
     )
 
-    mu_dz = mean(dz_v)
-    sd_dz = n_valid > 1 ? std(dz_v) : 0.0
-    t_stat = (n_valid > 1 && sd_dz > 1e-10) ? mu_dz / (sd_dz / sqrt(n_valid)) : 0.0
-    p_val = n_valid > 1 ? clamp(2.0 * ccdf(TDist(n_valid - 1), abs(t_stat)), 0.0, 1.0) : 1.0
+    _, n_tags_tot, mu_dz, t_stat, p_val = _tag_clustered_bootstrap_mean_p(dz_v, tag_v; seed = 42)
 
     size_bins = [("< 95 mm", 0.0, 95.0), ("95-110 mm", 95.0, 110.0),
                  ("110-125 mm", 110.0, 125.0), (">= 125 mm", 125.0, Inf)]
@@ -6007,12 +6061,13 @@ function compute_spatial_bearing_roses(
     c_lat = hasproperty(mesh, :center_lat) ? Float64(mesh.center_lat) :
         mean(Float64(c[2]) for c in cents_ll)
 
-    cell_events = Dict{Tuple{Int, Int}, Vector{Tuple{Float64, Float64, Float64, Float64, Int}}}()
+    cell_events = Dict{Tuple{Int, Int}, Vector{Tuple{Float64, Float64, Float64, Float64, Int, String}}}()
     has_raw_ll = hasproperty(obs_df, :lon) && hasproperty(obs_df, :lat) &&
                  hasproperty(obs_df, :rec_lon) && hasproperty(obs_df, :rec_lat)
     lmask = hasproperty(loaded, :land_mask) ? loaded.land_mask : nothing
 
-    for row in eachrow(obs_df)
+    has_tid_r = hasproperty(obs_df, :tagid)
+    for (r_idx, row) in enumerate(eachrow(obs_df))
         u_rel = Int(row.release)
         u_rec = Int(row.recapture)
         (1 <= u_rel <= n_spatial && 1 <= u_rec <= n_spatial) || continue
@@ -6042,9 +6097,10 @@ function compute_spatial_bearing_roses(
         gx = floor(Int, x_km / g_km)
         gy = floor(Int, y_km / g_km)
         vec_cell = get!(cell_events, (gx, gy)) do
-            Tuple{Float64, Float64, Float64, Float64, Int}[]
+            Tuple{Float64, Float64, Float64, Float64, Int, String}[]
         end
-        push!(vec_cell, (brg, d_km, lon1, lat1, u_rel))
+        tid_s = has_tid_r ? string(row.tagid) : string(r_idx)
+        push!(vec_cell, (brg, d_km, lon1, lat1, u_rel, tid_s))
     end
 
     cells_out = NamedTuple[]
@@ -6074,7 +6130,16 @@ function compute_spatial_bearing_roses(
         end
         m_lon = Float64(cents_ll[best_u][1])
         m_lat = Float64(cents_ll[best_u][2])
-        cs = _circular_bearing_stats(brgs)
+        # Collapse repeated detections per individual to one tag-level circular mean
+        # heading before computing Rayleigh uniformity p-value.
+        by_tag_b = Dict{String, Tuple{Float64, Float64}}()
+        for e in evs
+            th = deg2rad(e[1])
+            prev = get(by_tag_b, e[6], (0.0, 0.0))
+            by_tag_b[e[6]] = (prev[1] + sin(th), prev[2] + cos(th))
+        end
+        tag_brgs = Float64[mod(atand(sc[1], sc[2]), 360.0) for sc in values(by_tag_b) if hypot(sc[1], sc[2]) > 1e-9]
+        cs = _circular_bearing_stats(isempty(tag_brgs) ? brgs : tag_brgs)
 
         counts = zeros(Int, n_sec)
         for b in brgs
@@ -6277,8 +6342,8 @@ function analyze_gradient_taxis_projections(
         _local_planar_gradients(hsi, W_sp, cents_km, lmask) : (fill(NaN, n_s), fill(NaN, n_s))
 
     q_names = ["Q1 (Winter)", "Q2 (Spring)", "Q3 (Summer)", "Q4 (Autumn)"]
-    has_cw = hasproperty(obs_df, :cw)
-    has_rt = hasproperty(obs_df, :rel_time)
+    has_cw  = hasproperty(obs_df, :cw)
+    has_tid = hasproperty(obs_df, :tagid)
 
     cos_z   = Float64[]
     proj_z  = Float64[]
@@ -6289,9 +6354,11 @@ function analyze_gradient_taxis_projections(
     cos_h   = Float64[]
     proj_h  = Float64[]
     rec_q   = String[]
+    rec_dur = Float64[]
     rec_cw  = Float64[]
+    rec_tag = String[]
 
-    for row in eachrow(obs_df)
+    for (r_idx, row) in enumerate(eachrow(obs_df))
         u1 = Int(row.release)
         u2 = Int(row.recapture)
         (1 <= u1 <= n_s && 1 <= u2 <= n_s && u1 != u2) || continue
@@ -6317,13 +6384,7 @@ function analyze_gradient_taxis_projections(
         ch = (isfinite(mh) && mh > 1e-4) ? (ux * gh_x[u1] + uy * gh_y[u1]) / mh : NaN
         ph = isfinite(ch) ? d_mag * ch : NaN
 
-        q_lbl = if has_rt && !ismissing(row.rel_time) && isfinite(Float64(row.rel_time))
-            t = Float64(row.rel_time)
-            mo = min(12, max(1, Int(fld((t - floor(Int, t)) * 12.0, 1.0)) + 1))
-            q_names[cld(mo, 3)]
-        else
-            "All"
-        end
+        q_lbl, dd = _interval_midpoint_quarter(row, q_names)
         cw_val = (has_cw && !ismissing(row.cw) && isfinite(Float64(row.cw))) ?
             Float64(row.cw) : NaN
 
@@ -6336,29 +6397,25 @@ function analyze_gradient_taxis_projections(
         push!(cos_h, ch)
         push!(proj_h, ph)
         push!(rec_q, q_lbl)
+        push!(rec_dur, dd)
         push!(rec_cw, cw_val)
+        push!(rec_tag, has_tid ? string(row.tagid) : string(r_idx))
     end
 
-    function _ttest_mean(vals::Vector{Float64})
-        v = Float64[x for x in vals if isfinite(x)]
-        n = length(v)
-        n == 0 && return (0, NaN, 0.0, 1.0)
-        mu = mean(v)
-        n < 3 && return (n, mu, 0.0, 1.0)
-        se = std(v) / sqrt(n)
-        t_val = se > 1e-12 ? mu / se : 0.0
-        p_val = max(0.0, min(1.0, 2.0 * ccdf(TDist(n - 1), abs(t_val))))
-        return (n, mu, t_val, p_val)
+    function _ttest_mean(vals::Vector{Float64}, tags::Vector{String})
+        n_obs_g, _, mu, t_val, p_boot = _tag_clustered_bootstrap_mean_p(vals, tags; n_boot = 800, seed = 42)
+        return (n_obs_g, mu, t_val, p_boot)
     end
 
     function _summarize_taxis(group_lbl::String, idxs::Vector{Int})
-        nz, muz_c, tz, pz = _ttest_mean(cos_z[idxs])
-        _, muz_km, _, _   = _ttest_mean(proj_z[idxs])
-        _, mu_iso, _, _   = _ttest_mean(iso_rat[idxs])
-        nt, mut_c, tt, pt = _ttest_mean(cos_t[idxs])
-        _, mut_km, _, _   = _ttest_mean(proj_t[idxs])
-        _, mu_dt, _, _    = _ttest_mean(dt_end[idxs])
-        nh, muh_c, th, ph = _ttest_mean(cos_h[idxs])
+        t_sub = rec_tag[idxs]
+        nz, muz_c, tz, pz = _ttest_mean(cos_z[idxs], t_sub)
+        _, muz_km, _, _   = _ttest_mean(proj_z[idxs], t_sub)
+        _, mu_iso, _, _   = _ttest_mean(iso_rat[idxs], t_sub)
+        nt, mut_c, tt, pt = _ttest_mean(cos_t[idxs], t_sub)
+        _, mut_km, _, _   = _ttest_mean(proj_t[idxs], t_sub)
+        _, mu_dt, _, _    = _ttest_mean(dt_end[idxs], t_sub)
+        nh, muh_c, th, ph = _ttest_mean(cos_h[idxs], t_sub)
         return (
             stratum              = group_lbl,
             n_bathy              = nz,
@@ -6386,7 +6443,9 @@ function analyze_gradient_taxis_projections(
 
     season_rows = NamedTuple[]
     for qn in q_names
-        idxs = findall(==(qn), rec_q)
+        # Prefer intervals <= 180 d assigned by midpoint so multi-year tracks do not straddle seasons
+        idxs_short = findall(i -> rec_q[i] == qn && (!isfinite(rec_dur[i]) || rec_dur[i] <= 180.0), 1:n_mov)
+        idxs = length(idxs_short) >= 5 ? idxs_short : findall(==(qn), rec_q)
         !isempty(idxs) && push!(season_rows, _summarize_taxis(qn, idxs))
     end
     season_df = DataFrame(season_rows)
@@ -6675,17 +6734,54 @@ function compute_stock_connectivity_matrix(
         P_k, Int.(region_map);
         hsi_vec = hsi_v, land_mask = lmask, horizon_steps = horizon_yr
     )
+    # Area-weighted (uniform cell weight) transition matrix alongside HSI-weighted
+    area_weighted_matrix = annual_region_transition_matrix(
+        P_k, Int.(region_map);
+        hsi_vec = nothing, land_mask = lmask, horizon_steps = horizon_yr
+    )
+
+    # Diffusion-only (alpha = 0) and taxis-only (alpha = 1) counterfactual decompositions
+    rho_m = hasproperty(kernels, :rho_hat) ? Float64(mean(kernels.rho_hat)) : 0.7
+    gam_m = hasproperty(kernels, :gamma_hat) ? Float64(mean(kernels.gamma_hat)) : 1.0
+    P_diff = sparse(construct_stochastic_transition_kernel(
+        loaded.W, loaded.hsi_vec;
+        gamma = gam_m, residence = rho_m, advection = 0.0, land_mask = lmask
+    ))
+    P_taxis = sparse(construct_stochastic_transition_kernel(
+        loaded.W, loaded.hsi_vec;
+        gamma = gam_m, residence = rho_m, advection = 1.0, land_mask = lmask
+    ))
+    diffusion_only_matrix = annual_region_transition_matrix(
+        P_diff, Int.(region_map);
+        hsi_vec = hsi_v, land_mask = lmask, horizon_steps = horizon_yr
+    )
+    taxis_only_matrix = annual_region_transition_matrix(
+        P_taxis, Int.(region_map);
+        hsi_vec = hsi_v, land_mask = lmask, horizon_steps = horizon_yr
+    )
+
+    # Count any marine units assigned to an unlabeled/unassigned trailing region
+    n_unassigned_marine = if any(l -> occursin("unassigned", lowercase(l)), region_labels)
+        un_idx = findfirst(l -> occursin("unassigned", lowercase(l)), region_labels)
+        count(u -> region_map[u] == un_idx && (lmask === nothing || !lmask[u]), 1:n_spatial)
+    else
+        0
+    end
 
     flow_rates = connectivity_matrix .* (flow_counts ./ (sum(flow_counts) + 1e-10))
 
     return (
-        connectivity_matrix = connectivity_matrix,
-        flow_counts         = flow_counts,
-        flow_rates          = flow_rates,
-        region_labels       = region_labels,
-        region_map          = region_map,
-        n_regions           = n_regions,
-        horizon_steps       = horizon_yr,
+        connectivity_matrix   = connectivity_matrix,
+        area_weighted_matrix  = area_weighted_matrix,
+        diffusion_only_matrix = diffusion_only_matrix,
+        taxis_only_matrix     = taxis_only_matrix,
+        n_unassigned_marine   = n_unassigned_marine,
+        flow_counts           = flow_counts,
+        flow_rates            = flow_rates,
+        region_labels         = region_labels,
+        region_map            = region_map,
+        n_regions             = n_regions,
+        horizon_steps         = horizon_yr,
     )
 end
 
@@ -6714,18 +6810,41 @@ function compute_connectivity_credible_intervals(
     g_samples = _posterior_param_draws(kernels, :gamma_samples, 1.0)
     n_draws   = size(a_samples, 1)
 
-    n_eval_draws = min(n_draws, 30)
+    n_eval_draws = min(n_draws, 120)
     eval_indices = unique(round.(Int, range(1, n_draws, length=n_eval_draws)))
     connectivity_samples = Matrix{Float64}[]
-    hsi_v = hasproperty(loaded, :hsi_vec) ? loaded.hsi_vec : nothing
+    hsi_base = hasproperty(loaded, :hsi_vec) ? Float64.(loaded.hsi_vec) : nothing
+    prop_hsi = hasproperty(params, :propagate_hsi_error) ? Bool(params.propagate_hsi_error) : false
+    hsi_se   = hasproperty(params, :hsi_se) ? Float64(params.hsi_se) : 0.08
+    seed_val = hasproperty(params, :seed) ? Int(params.seed) : 42
+    rng_ci   = MersenneTwister(seed_val + 777)
+
+    # Prefer spatially coherent interannual HSI slices when monthly_hsi is available;
+    # otherwise perturb hsi_base by hsi_se when propagate_hsi_error is enabled.
+    monthly_hsi = (hasproperty(loaded, :monthly_hsi) && loaded.monthly_hsi !== nothing &&
+                   size(loaded.monthly_hsi, 1) == loaded.n_spatial &&
+                   size(loaded.monthly_hsi, 2) >= 12) ? loaded.monthly_hsi : nothing
+    n_yrs_hsi = monthly_hsi === nothing ? 0 : div(size(monthly_hsi, 2), 12)
+    hsi_propagated = prop_hsi && (n_yrs_hsi >= 2 || (hsi_base !== nothing && hsi_se > 0.0))
 
     for draw in eval_indices
         alpha_val = max(0.0, min(1.0, Float64(a_samples[draw, 1])))
         rho_val   = max(0.0, min(0.9999, Float64(r_samples[draw, 1])))
         gamma_val = Float64(g_samples[draw, 1])
 
+        hsi_draw = if !hsi_propagated
+            hsi_base
+        elseif n_yrs_hsi >= 2
+            yi = rand(rng_ci, 1:n_yrs_hsi)
+            c1 = (yi - 1) * 12 + 1
+            c2 = min(yi * 12, size(monthly_hsi, 2))
+            clamp.(vec(mean(@view(monthly_hsi[:, c1:c2]); dims = 2)), 0.0, 1.0)
+        else
+            clamp.(hsi_base .+ hsi_se .* randn(rng_ci, length(hsi_base)), 0.0, 1.0)
+        end
+
         P_draw = sparse(construct_stochastic_transition_kernel(
-            loaded.W, loaded.hsi_vec;
+            loaded.W, hsi_draw;
             gamma     = gamma_val,
             residence = rho_val,
             advection = alpha_val,
@@ -6733,7 +6852,7 @@ function compute_connectivity_credible_intervals(
         ))
         conn_mat = annual_region_transition_matrix(
             P_draw, region_map;
-            hsi_vec = hsi_v, land_mask = land_mask, horizon_steps = horizon_yr
+            hsi_vec = hsi_draw, land_mask = land_mask, horizon_steps = horizon_yr
         )
         push!(connectivity_samples, conn_mat)
     end
@@ -6751,6 +6870,8 @@ function compute_connectivity_credible_intervals(
         connectivity_samples = connectivity_samples,
         n_regions            = n_regions,
         horizon_steps        = horizon_yr,
+        n_eval_draws         = length(connectivity_samples),
+        hsi_propagated       = hsi_propagated,
     )
 end
 
@@ -6969,12 +7090,135 @@ function plot_posterior_predictive_check(ppc, output_dir)::String
 end
 
 """
+    cross_validate_movement_model(loaded, params; n_folds=5, n_samples=250, n_warmup=120)
+
+Performs tag-grouped K-fold held-out cross-validation of the three-parameter
+movement kernel so all records from a given individual stay in the same fold.
+Returns out-of-sample mean log-likelihood per observation, improvement over an
+isotropic diffusion null (``\\alpha = 0, \\gamma = 0``), and held-out KL
+divergence.
+"""
+function cross_validate_movement_model(
+    loaded::NamedTuple,
+    params = (;);
+    n_folds::Int = 5,
+    n_samples::Int = 150,
+    n_warmup::Int = 80
+)::Union{Nothing, NamedTuple}
+    obs_df = loaded.obs_df
+    nrow(obs_df) < 20 && return nothing
+    has_tid = hasproperty(obs_df, :tagid)
+    tags = has_tid ? String[string(t) for t in obs_df.tagid] : String[string(i) for i in 1:nrow(obs_df)]
+    uniq_tags = sort!(unique(tags))
+    length(uniq_tags) < max(n_folds, 10) && return nothing
+
+    seed_val = hasproperty(params, :seed) ? Int(params.seed) : 42
+    rng = MersenneTwister(seed_val + 909)
+    perm_tags = shuffle(rng, uniq_tags)
+    tag_fold = Dict{String, Int}()
+    for (idx, tid) in enumerate(perm_tags)
+        tag_fold[tid] = mod1(idx, n_folds)
+    end
+
+    releases   = Int.(obs_df.release)
+    recaptures = Int.(obs_df.recapture)
+    ks         = max.(1, Int.(round.(obs_df.k)))
+    W_sp       = loaded.W isa SparseMatrixCSC ? loaded.W : sparse(Float64.(loaded.W))
+    hsi_v      = Float64.(loaded.hsi_vec)
+    lmask      = loaded.land_mask
+    S          = loaded.n_spatial
+    use_tw     = hasproperty(params, :tag_weight_likelihood) ? Bool(params.tag_weight_likelihood) : true
+
+    fold_ll_model = fill(NaN, n_folds)
+    fold_ll_null  = fill(NaN, n_folds)
+    fold_kl       = fill(NaN, n_folds)
+    fold_n_test   = zeros(Int, n_folds)
+
+    Threads.@threads for f in 1:n_folds
+        tr_idx = findall(i -> tag_fold[tags[i]] != f, 1:nrow(obs_df))
+        te_idx = findall(i -> tag_fold[tags[i]] == f, 1:nrow(obs_df))
+        (isempty(tr_idx) || isempty(te_idx)) && continue
+
+        w_tr = use_tw ? tag_inverse_weights(tags[tr_idx]) : nothing
+        chn_f = sample_adaptive_movement_mcmc(
+            releases[tr_idx], recaptures[tr_idx], ks[tr_idx],
+            W_sp, hsi_v, lmask;
+            obs_weights = w_tr,
+            n_samples   = n_samples,
+            n_warmup    = n_warmup,
+            n_chains    = 1,
+            init_scale  = 0.15,
+            seed        = seed_val + 31 * f
+        )
+        v_hat = mean(vec(Array(chn_f[:mu_velocity])))
+        d_hat = mean(vec(Array(chn_f[:mu_diffusion])))
+        g_hat = mean(vec(Array(chn_f[:mu_gamma])))
+        alpha_hat, rho_hat = movement_alpha_rho(v_hat, d_hat)
+
+        ll_m = log_movement_likelihood(
+            v_hat, d_hat, g_hat, releases[te_idx], recaptures[te_idx], ks[te_idx],
+            W_sp, hsi_v, lmask
+        )
+        d_null = max(1e-4, (1.0 - rho_hat) / max(rho_hat, 1e-4))
+        ll_0 = log_movement_likelihood(
+            0.0, d_null, 0.0, releases[te_idx], recaptures[te_idx], ks[te_idx],
+            W_sp, hsi_v, lmask
+        )
+
+        P_m = build_sparse_transition_kernel(W_sp, hsi_v, g_hat, rho_hat, alpha_hat, lmask)
+        kcache = kstep_transition_cache(sparse(P_m'), releases[te_idx], ks[te_idx])
+        obs_d = zeros(Float64, S)
+        pred_d = zeros(Float64, S)
+        for j in eachindex(te_idx)
+            u_rel = releases[te_idx[j]]
+            u_rec = recaptures[te_idx[j]]
+            1 <= u_rec <= S && (obs_d[u_rec] += 1.0)
+            pred_d .+= kcache[(u_rel, ks[te_idx[j]])]
+        end
+        obs_d ./= max(1.0, sum(obs_d))
+        pred_d ./= max(1.0, sum(pred_d))
+        kl_f = 0.0
+        for u in 1:S
+            if obs_d[u] > 1e-10 && pred_d[u] > 1e-10
+                kl_f += obs_d[u] * log(obs_d[u] / pred_d[u])
+            end
+        end
+
+        fold_ll_model[f] = ll_m / length(te_idx)
+        fold_ll_null[f]  = ll_0 / length(te_idx)
+        fold_kl[f]       = kl_f
+        fold_n_test[f]   = length(te_idx)
+    end
+
+    valid_f = findall(isfinite, fold_ll_model)
+    isempty(valid_f) && return nothing
+    fold_ll_model = fold_ll_model[valid_f]
+    fold_ll_null  = fold_ll_null[valid_f]
+    fold_kl       = fold_kl[valid_f]
+    fold_n_test   = fold_n_test[valid_f]
+    return (
+        n_folds          = length(fold_ll_model),
+        n_unique_tags    = length(uniq_tags),
+        mean_ll_model    = mean(fold_ll_model),
+        mean_ll_null     = mean(fold_ll_null),
+        delta_ll_per_obs = mean(fold_ll_model) - mean(fold_ll_null),
+        mean_heldout_kl  = mean(fold_kl),
+        sd_heldout_kl    = length(fold_kl) > 1 ? std(fold_kl) : 0.0,
+        fold_ll_model    = fold_ll_model,
+        fold_ll_null     = fold_ll_null,
+        fold_kl          = fold_kl,
+        fold_n_test      = fold_n_test,
+    )
+end
+
+"""
     run_validation_analyses(loaded, fitted, kernels, params, output_dir) -> NamedTuple
 
 Consolidated validation post-processing pipeline executing:
 - Spatial corridor entropy and canalization (`corridor_canalization_summary.csv`)
 - 1-year HSI-weighted regional stock connectivity (`stock_connectivity_summary.csv`)
 - Posterior predictive checks (`posterior_predictive_summary.txt`)
+- Tag-grouped K-fold held-out cross-validation
 """
 function run_validation_analyses(
     loaded::NamedTuple,
@@ -7001,11 +7245,21 @@ function run_validation_analyses(
     ppc = posterior_predictive_check(loaded, fitted, kernels, params)
     summary_file = export_posterior_predictive_check(ppc, output_dir)
 
+    heldout_cv = cross_validate_movement_model(loaded, params; n_folds = 5)
+    if verbose && heldout_cv !== nothing
+        println(
+            "  Tag-grouped $(heldout_cv.n_folds)-fold CV ($(heldout_cv.n_unique_tags) tags): " *
+            "held-out KL=$(round(heldout_cv.mean_heldout_kl; digits=4)) ± $(round(heldout_cv.sd_heldout_kl; digits=4)), " *
+            "Delta LL/obs vs null=$(round(heldout_cv.delta_ll_per_obs; digits=4))"
+        )
+    end
+
     return (
         corridor_canalization    = canal,
         connectivity_matrix      = conn,
         connectivity_uncertainty = conn_unc,
         posterior_predictive     = ppc,
+        heldout_cv               = heldout_cv,
         summary_file             = summary_file,
     )
 end

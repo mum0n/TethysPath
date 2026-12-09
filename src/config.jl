@@ -146,11 +146,14 @@ Base.@kwdef struct TethysPathConfig
     # --- Posterior inference -------------------------------------------------
     n_samples::Int = 200
     n_warmup::Int = 100
+    n_chains::Int = 4
     seed::Int = 42
     n_ensemble::Int = 50
-    # Multiplier on the prior scale that sets the random-walk proposal width.
-    # See `movement_sampler` for why `MH()` itself cannot be used.
-    mh_proposal_scale::Float64 = 0.05
+    # Multiplier on the prior scale that sets the initial random-walk proposal width.
+    mh_proposal_scale::Float64 = 0.15
+    # Weight each observation by 1 / n_records(tagid) so repeated detections of
+    # the same individual do not pseudo-replicate the movement likelihood.
+    tag_weight_likelihood::Bool = true
 
     # --- Habitat suitability uncertainty -------------------------------------
     hsi_se::Float64 = 0.08

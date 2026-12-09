@@ -1952,64 +1952,31 @@ Returns `false` when the chain looks frozen, so callers can escalate.
 """
 function report_chain_health(label::AbstractString, chain, params)::Bool
     verbose = params.verbose
-
-    n = 0
-    acc = Float64[]
-    for k in keys(chain)
-        nm = string(k)
-        vals = try
-            Array(chain[k])
-        catch
-            continue
-        end
-        occursin("accept", nm) || (n = max(n, length(vals)); continue)
-        m = skipmissing(vec(vals))
-        isempty(m) || push!(acc, mean(m))
-    end
+    diag = compute_chain_diagnostics(chain)
+    n = diag.n_total_draws
     n == 0 && return true
-    a = isempty(acc) ? NaN : mean(acc)
-
-    # How many distinct values one sampled parameter actually took. This is the
-    # signal that catches a frozen chain even when the reported acceptance is
-    # misleading, so it is worth computing from whichever parameter is available
-    # rather than assuming a name.
-    n_distinct = 0
-    for k in keys(chain)
-        occursin("Parameter", string(k)) || continue
-        vals = try
-            vec(Array(chain[k]))
-        catch
-            continue
-        end
-        all(isfinite, vals) || continue
-        n_distinct = length(unique(round.(vals; digits = 9)))
-        break
-    end
-
-    # Effective sample size (autocorrelation-based) for the first sampled parameter.
-    ess_val = NaN
-    for k in keys(chain)
-        occursin("Parameter", string(k)) || continue
-        vals = try
-            vec(Array(chain[k]))
-        catch
-            continue
-        end
-        all(isfinite, vals) || continue
-        ess_val = _effective_sample_size(vals)
-        break
-    end
+    a = diag.acceptance_rate
+    n_distinct = diag.n_distinct
+    ess_val = diag.ess_min
+    rhat_val = diag.rhat_max
 
     healthy = (isnan(a) || a > 0.01) && n_distinct > 1
+    rhat_str = isnan(rhat_val) ? "n/a" : string(round(rhat_val; digits = 4))
+    ess_str  = isnan(ess_val) ? "n/a" : string(round(ess_val; digits = 1))
     if healthy
         verbose && println(
-            "  $label: acceptance=$(isnan(a) ? "n/a" : string(round(a; digits = 3))), " *
-            "distinct values=$n_distinct/$n, ESS=$(isnan(ess_val) ? "n/a" : string(round(ess_val; digits = 1)))")
+            "  $label ($(diag.n_chains) chains x $(diag.n_samples) draws): " *
+            "acceptance=$(isnan(a) ? "n/a" : string(round(a; digits = 3))), " *
+            "distinct=$n_distinct/$n, min ESS=$ess_str, max Rhat=$rhat_str"
+        )
     else
         @warn "$label chain looks frozen" acceptance = a n_distinct = n_distinct n_draws = n
     end
-    if !isnan(ess_val) && ess_val < max(10.0, 0.1 * n)
+    if !isnan(ess_val) && ess_val < max(10.0, 0.05 * n)
         @warn "$label chain has low effective sample size" ess = ess_val n_draws = n
+    end
+    if !isnan(rhat_val) && rhat_val > 1.05
+        @warn "$label chains have elevated split-Rhat" rhat = rhat_val n_chains = diag.n_chains
     end
     return healthy
 end
@@ -2125,10 +2092,23 @@ function fit_movement_models(loaded, params)::NamedTuple
             loaded.W, loaded.hsi_vec, loaded.land_mask
         )
         models[:telemetry] = m_tel
-        spl = movement_sampler(POPULATION_PRIOR_SCALES, params)
-        verbose && println("  Sampling $(params.n_samples) draws " *
-                          " (discarding $(params.n_warmup) warmup)...")
-        chn = sample(rng, m_tel, spl, params.n_samples; num_warmup = params.n_warmup, progress = false)
+        n_ch = hasproperty(params, :n_chains) ? max(1, Int(params.n_chains)) : 4
+        use_tw = hasproperty(params, :tag_weight_likelihood) ? Bool(params.tag_weight_likelihood) : true
+        obs_w = use_tw ? tag_inverse_weights(tagids) : nothing
+        verbose && println(
+            "  Sampling $n_ch adaptive RAM chains x $(params.n_samples) draws " *
+            "(warmup=$(params.n_warmup), tag_weighted=$use_tw)..."
+        )
+        chn = sample_adaptive_movement_mcmc(
+            releases, recaptures, ks,
+            loaded.W, loaded.hsi_vec, loaded.land_mask;
+            obs_weights = obs_w,
+            n_samples   = params.n_samples,
+            n_warmup    = params.n_warmup,
+            n_chains    = n_ch,
+            init_scale  = params.mh_proposal_scale,
+            seed        = params.seed
+        )
         chains[:telemetry] = chn
         report_chain_health("telemetry", chn, params)
         verbose && println("  Pure telemetry model complete.")
@@ -2224,12 +2204,51 @@ function _empirical_trap_effort_weights(
     return Float64[0.05 + 0.95 * (smoothed[u] / cmax) for u in 1:S]
 end
 
+function _otn_receiver_effort_weights(
+    obs_df::DataFrame,
+    idx_otn::Vector{Int},
+    W::SparseMatrixCSC,
+    land_mask::Union{Nothing, AbstractVector{Bool}} = nothing
+)::Vector{Float64}
+    # Build a spatial acoustic receiver-gate detection offset from cells with
+    # observed OTN detections plus their immediate 1-hop marine neighbourhood
+    # (floor 0.02 outside receiver coverage), so OTN inference accounts for
+    # fixed receiver array geometry just as BIO accounts for trap effort.
+    S = size(W, 1)
+    active = zeros(Float64, S)
+    for i in idx_otn
+        u1 = Int(obs_df.release[i])
+        u2 = Int(obs_df.recapture[i])
+        1 <= u1 <= S && (active[u1] = 1.0)
+        1 <= u2 <= S && (active[u2] = 1.0)
+    end
+    rows = rowvals(W)
+    cov = fill(0.02, S)
+    for u in 1:S
+        (land_mask !== nothing && land_mask[u]) && continue
+        if active[u] > 0.0
+            cov[u] = 1.0
+        else
+            for ptr in nzrange(W, u)
+                v = rows[ptr]
+                if v != u && active[v] > 0.0
+                    cov[u] = 0.25
+                    break
+                end
+            end
+        end
+    end
+    return cov
+end
+
 """
     fit_datasource_stratified_kernels(loaded, params) -> NamedTuple
 
 Fits separate Bayesian movement transition kernels for fishery-independent OTN
-acoustic receiver detections (`datasource == "otn"`) and commercial pot-trap
-recaptures (`datasource == "bio"`, incorporating a smoothed pot-haul effort offset).
+acoustic receiver detections (`datasource == "otn"`, with spatial receiver-gate
+coverage offset) and commercial pot-trap recaptures (`datasource == "bio"`, with
+smoothed pot-haul effort offset), using tag-inverse weighting and multi-chain
+adaptive RAM MCMC.
 """
 function fit_datasource_stratified_kernels!(
     models::Dict{Symbol, Any},
@@ -2243,26 +2262,38 @@ function fit_datasource_stratified_kernels!(
     verbose = params.verbose
     obs_df  = loaded.obs_df
     n_s     = size(loaded.W, 1)
-    spl     = movement_sampler(POPULATION_PRIOR_SCALES, params)
-    n_sub   = max(10, min(params.n_samples, 300))
-    n_warm  = max(0, min(params.n_warmup, 80))
+    n_ch    = hasproperty(params, :n_chains) ? max(1, Int(params.n_chains)) : 4
+    use_tw  = hasproperty(params, :tag_weight_likelihood) ? Bool(params.tag_weight_likelihood) : true
+    n_sub   = max(10, min(params.n_samples, 600))
+    n_warm  = max(0, min(params.n_warmup, 250))
 
     verbose && println(
         "\n[Phase 2-DS] Fitting stratified Acoustic (OTN, n=$(length(idx_otn))) vs. " *
-        "Commercial Trap (BIO, n=$(length(idx_bio))) models..."
+        "Commercial Trap (BIO, n=$(length(idx_bio))) models ($n_ch adaptive chains, tag_weighted=$use_tw)..."
     )
 
     rel_otn = Int.(obs_df.release[idx_otn])
     rec_otn = Int.(obs_df.recapture[idx_otn])
     ks_otn  = max.(1, Int.(round.(obs_df.k[idx_otn])))
+    w_otn   = use_tw ? tag_inverse_weights(obs_df.tagid[idx_otn]) : nothing
+    eff_otn = _otn_receiver_effort_weights(obs_df, idx_otn, sparse(loaded.W), loaded.land_mask)
     validate_mark_recapture_indices(rel_otn, rec_otn, n_s)
     m_otn = pure_telemetry_turing_model(
-        rel_otn, rec_otn, ks_otn, loaded.W, loaded.hsi_vec, loaded.land_mask
+        rel_otn, rec_otn, ks_otn, loaded.W, loaded.hsi_vec, loaded.land_mask, eff_otn
     )
     models[:telemetry_otn] = m_otn
-    chn_otn = sample(rng, m_otn, spl, n_sub; num_warmup = n_warm, progress = false)
+    chn_otn = sample_adaptive_movement_mcmc(
+        rel_otn, rec_otn, ks_otn, loaded.W, loaded.hsi_vec, loaded.land_mask;
+        effort_weights = eff_otn,
+        obs_weights    = w_otn,
+        n_samples      = n_sub,
+        n_warmup       = n_warm,
+        n_chains       = n_ch,
+        init_scale     = params.mh_proposal_scale,
+        seed           = params.seed + 101
+    )
     chains[:telemetry_otn] = chn_otn
-    report_chain_health("telemetry_otn (acoustic)", chn_otn, params)
+    report_chain_health("telemetry_otn (acoustic, receiver-offset)", chn_otn, params)
 
     effort_bio = _empirical_trap_effort_weights(
         obs_df, idx_bio, sparse(loaded.W), loaded.land_mask
@@ -2270,14 +2301,24 @@ function fit_datasource_stratified_kernels!(
     rel_bio = Int.(obs_df.release[idx_bio])
     rec_bio = Int.(obs_df.recapture[idx_bio])
     ks_bio  = max.(1, Int.(round.(obs_df.k[idx_bio])))
+    w_bio   = use_tw ? tag_inverse_weights(obs_df.tagid[idx_bio]) : nothing
     validate_mark_recapture_indices(rel_bio, rec_bio, n_s)
     m_bio = pure_telemetry_turing_model(
         rel_bio, rec_bio, ks_bio, loaded.W, loaded.hsi_vec, loaded.land_mask, effort_bio
     )
     models[:telemetry_bio] = m_bio
-    chn_bio = sample(rng, m_bio, spl, n_sub; num_warmup = n_warm, progress = false)
+    chn_bio = sample_adaptive_movement_mcmc(
+        rel_bio, rec_bio, ks_bio, loaded.W, loaded.hsi_vec, loaded.land_mask;
+        effort_weights = effort_bio,
+        obs_weights    = w_bio,
+        n_samples      = n_sub,
+        n_warmup       = n_warm,
+        n_chains       = n_ch,
+        init_scale     = params.mh_proposal_scale,
+        seed           = params.seed + 202
+    )
     chains[:telemetry_bio] = chn_bio
-    report_chain_health("telemetry_bio (commercial trap)", chn_bio, params)
+    report_chain_health("telemetry_bio (commercial trap, effort-offset)", chn_bio, params)
     return (otn = chn_otn, bio = chn_bio)
 end
 
@@ -2396,7 +2437,9 @@ because both fail silently if missed:
 """
 function posterior_kernel_draws(chain)
     n_draws = if chain isa AbstractDict
-        max(1, maximum(v -> v isa AbstractArray ? size(v, 1) : 1, values(chain); init = 1))
+        max(1, maximum(v -> v isa AbstractArray ? length(vec(v)) : 1, values(chain); init = 1))
+    elseif chain isa MovementChain
+        max(1, size(chain, 1) * size(chain, 3))
     else
         max(1, size(Array(chain), 1))
     end
@@ -3571,7 +3614,7 @@ function _encode_field_layer_json(
         "}"
 end
 
-function _ppc_inner_html(ppc::NamedTuple)::String
+function _ppc_inner_html(ppc::NamedTuple; heldout_cv = nothing)::String
     function _trace_svg_tab(vals::Vector{Float64}, label::String, color::String; width::Int = 420, height::Int = 175)::String
         N = length(vals)
         N < 2 && return "<p style='color:#64748b;font-size:12px;'>Insufficient draws</p>"
@@ -3636,14 +3679,24 @@ function _ppc_inner_html(ppc::NamedTuple)::String
     svg_k = _trace_svg_tab(kl, "KL Divergence across Posterior Draws", "#e11d48")
     svg_d = _dist_svg_tab(obs_d, pred_d)
 
+    cv_row = if heldout_cv !== nothing && hasproperty(heldout_cv, :mean_heldout_kl)
+        "<tr><td>Held-Out $(heldout_cv.n_folds)-Fold CV KL (tag-grouped)</td>" *
+        "<td>$(round(heldout_cv.mean_heldout_kl; digits=4))</td>" *
+        "<td>$(round(heldout_cv.sd_heldout_kl; digits=4))</td>" *
+        "<td>&Delta;LL/obs vs null = $(round(heldout_cv.delta_ll_per_obs; digits=4)) ($(heldout_cv.n_unique_tags) tags)</td></tr>"
+    else
+        ""
+    end
+
     return """
     <div class="grid">
       <div class="card">
-        <h2>Posterior Predictive Summary ($(sm.n_observations) observations, $(sm.n_draws) draws)</h2>
-        <p class="card-desc">Measures how closely the fitted movement model reproduces observed recapture locations across the marine grid. Lower Kullback-Leibler (KL) divergence indicates closer agreement between simulated and observed recapture distributions.</p>
+        <h2>Posterior Predictive &amp; Held-Out CV Summary ($(sm.n_observations) observations, $(sm.n_draws) draws)</h2>
+        <p class="card-desc">Measures how closely the fitted movement model reproduces observed recapture locations both in-sample and across tag-grouped held-out folds. Lower Kullback-Leibler (KL) divergence and positive &Delta;LL/obs indicate stronger predictive skill over an isotropic random walk.</p>
         <table>
-          <tr><th>Metric</th><th>Mean</th><th>SD</th><th>95% Credible Interval</th></tr>
-          <tr><td>KL Divergence (nats)</td><td>$(round(sm.kl_mean; digits=4))</td><td>$(round(sm.kl_sd; digits=4))</td><td>[$(round(sm.kl_lower_ci; digits=4)), $(round(sm.kl_upper_ci; digits=4))]</td></tr>
+          <tr><th>Metric</th><th>Mean</th><th>SD</th><th>95% CI / Comparison</th></tr>
+          <tr><td>In-Sample KL Divergence (nats)</td><td>$(round(sm.kl_mean; digits=4))</td><td>$(round(sm.kl_sd; digits=4))</td><td>[$(round(sm.kl_lower_ci; digits=4)), $(round(sm.kl_upper_ci; digits=4))]</td></tr>
+          $cv_row
         </table>
       </div>
       <div class="card"><h2>KL Divergence Trace</h2><p class="card-desc">Variation in model-data mismatch across posterior parameter draws; a narrow, stable trace indicates consistent predictive fit.</p>$svg_k</div>
@@ -4001,8 +4054,8 @@ function _path_analysis_inner_html(
             ], "")
             crows *= "<tr><td><b>$(lbls[i])</b></td>$cells</tr>"
         end
-        conn_card = "<div class=\"card\"><h2>1-Year HSI-Weighted Regional Transition Probabilities</h2>" *
-                    "<p class=\"card-desc\">Model-predicted probability that a crab starting in a row management area is located in a column area after one year (diagonal = annual self-retention; n = observed tag counts).</p>" *
+        conn_card = "<div class=\"card\"><h2>1-Year HSI-Weighted Regional Movement Exchange Probabilities</h2>" *
+                    "<p class=\"card-desc\">Annual random-walk transition probability (P<sup>365</sup>) that an individual starting in a row management area occupies a column area one year later (diagonal = annual self-retention; n = observed tag counts). Represents potential movement exchange rather than abundance-weighted demographic flux.</p>" *
                     "<table>$hdr$crows</table></div>"
     end
 
@@ -4411,7 +4464,7 @@ function _export_consolidated_dashboard_html(
             "Interior Current Density", marine_indices, circ.current_density;
             cmap = :plasma, scale_mode = :log_p99, tracks_key = "none",
             highlight_mask = pmask, highlight_label = "Pinch-Point",
-            description = "Models the ocean as an electrical resistor network calibrated to the fitted habitat selectivity (release/recapture endpoints excluded). Bright areas carry the strongest multi-route transit flow, and yellow dots mark robust top-5% pinch-points.",
+            description = "Symmetric HSI-conductance electrical resistor network calibrated to the fitted habitat selectivity (release/recapture endpoints excluded; distinct from the non-reversible Markov kernel). Bright areas carry the strongest multi-route transit flow, and yellow dots mark robust top-5% pinch-points.",
             scale_hint = "Higher current = stronger domain-wide transit flow through this cell (log scale)."
         ))
     end
@@ -4475,7 +4528,8 @@ function _export_consolidated_dashboard_html(
     )
     has_ppc = validation !== nothing && hasproperty(validation, :posterior_predictive) &&
               validation.posterior_predictive !== nothing
-    ppc_html = has_ppc ? _ppc_inner_html(validation.posterior_predictive) : ""
+    h_cv = (validation !== nothing && hasproperty(validation, :heldout_cv)) ? validation.heldout_cv : nothing
+    ppc_html = has_ppc ? _ppc_inner_html(validation.posterior_predictive; heldout_cv = h_cv) : ""
     ppc_tab_btn = has_ppc ?
         "<button class=\"tab-btn\" data-kind=\"report\" data-target=\"ppc-pane\">Posterior Predictive (PPC)</button>" : ""
     ppc_pane_div = has_ppc ?
@@ -5908,6 +5962,7 @@ function execute_validation_analyses(
         connectivity_matrix      = isnothing(pa) ? nothing : pa.connectivity_matrix,
         connectivity_uncertainty = isnothing(pa) ? nothing : pa.connectivity_uncertainty,
         posterior_predictive     = isnothing(pa) ? nothing : pa.posterior_predictive,
+        heldout_cv               = (isnothing(pa) || !hasproperty(pa, :heldout_cv)) ? nothing : pa.heldout_cv,
         summary_file             = isnothing(pa) ? nothing : pa.summary_file,
         bayesian_ensemble        = ensemble_res,
         connectivity_assessment  = conn_res,
@@ -5964,6 +6019,8 @@ function _zarr_checkpoint_sanitize(x)
         return string(x)
     elseif x isa Turing.DynamicPPL.Model
         return "DynamicPPL.Model($(nameof(x.f)))"
+    elseif x isa MovementChain
+        return Dict{String, Any}(string(k) => x[k] for k in keys(x))
     elseif x isa SparseMatrixCSC
         return Matrix(x)
     elseif x isa AbstractRange
