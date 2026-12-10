@@ -722,15 +722,12 @@ function load_open_bathymetry(;
     # Check for Tethys or file-based ingestion
     if source in (:etopo, :etopo2022, :geodata, "etopo", "etopo2022", "geodata")
         try
-            bathy_file = joinpath("inputs", "bathymetry.zarr")
-            bounds = ((min_lon, max_lon), (min_lat, max_lat))
-            bathy_ds = Tethys.load_dataset(
-                "erddap://ETOPO_2022_v1_15s";
-                cache_dir = "inputs",
-                bounds = bounds,
+            bathy = TethysBathy.resolve_bathymetry_field(
+                region = (min_lon, max_lon, min_lat, max_lat),
+                source = :etopo,
                 verbose = false
             )
-            itp = Tethys.get_bathymetry_interpolator(bathy_ds)
+            itp = Tethys.get_bathymetry_interpolator(bathy.dataset)
             for j in 1:ny, i in 1:nx
                 elev[i, j] = itp(lons[i], lats[j])
             end

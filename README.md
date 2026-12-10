@@ -3,6 +3,9 @@
 Discrete-space animal movement inference, conditioned Markov-bridge trajectory
 reconstruction, and spatial connectivity analysis in Julia.
 
+Bathymetry and shoreline products are resolved through the shared
+`TethysBathy` repository rather than fetched independently.
+
 Live dashboard: https://mum0n.github.io/TethysPath/
 
 ## Overview

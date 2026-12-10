@@ -732,15 +732,14 @@ function build_geodata_habitat_suitability(
     n_units = length(centroids_lonlat)
     hsi = zeros(Float64, n_units)
 
-    # 1. Obtain bathymetric interpolator via Tethys.load_dataset
+    # 1. Obtain bathymetric interpolator through the TethysBathy repository
     verbose && println("Loading Tethys bathymetry for HSI evaluation...")
-    bathy_ds = Tethys.load_dataset(
-        "erddap://ETOPO_2022_v1_15s";
-        cache_dir = input_dir,
-        bounds = (lon_range, lat_range),
+    bathy = TethysBathy.resolve_bathymetry_field(
+        region = (lon_range[1], lon_range[2], lat_range[1], lat_range[2]),
+        source = bathymetry_source,
         verbose = verbose
     )
-    bathy_itp = Tethys.get_bathymetry_interpolator(bathy_ds)
+    bathy_itp = Tethys.get_bathymetry_interpolator(bathy.dataset)
 
     # 2. Obtain bottom temperature interpolator
     temp_src = Symbol(temperature_source)
@@ -865,15 +864,14 @@ function build_dynamic_geodata_hsi_series(
     n_times = length(months)
     hsi_series = zeros(Float64, n_units, n_times)
 
-    # 1. Bathymetric interpolator (static over time) via Tethys.load_dataset
+    # 1. Bathymetric interpolator (static over time) through the TethysBathy repository
     verbose && println("Loading Tethys bathymetry for dynamic HSI series...")
-    bathy_ds = Tethys.load_dataset(
-        "erddap://ETOPO_2022_v1_15s";
-        cache_dir = input_dir,
-        bounds = (lon_range, lat_range),
+    bathy = TethysBathy.resolve_bathymetry_field(
+        region = (lon_range[1], lon_range[2], lat_range[1], lat_range[2]),
+        source = bathymetry_source,
         verbose = verbose
     )
-    bathy_itp = Tethys.get_bathymetry_interpolator(bathy_ds)
+    bathy_itp = Tethys.get_bathymetry_interpolator(bathy.dataset)
 
     has_polys = polygons !== nothing && length(polygons) == n_units
 
