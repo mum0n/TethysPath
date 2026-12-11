@@ -31,6 +31,8 @@ using JLD2
 using Turing
 using Tethys
 using TethysBathy
+using TethysClimateData
+using TethysHabitat
 using Tethys: point_in_polygon, polygons_intersect
 import TethysBio
 using TethysBio: build_monthly_hsi_matrix, load_hsi_jld2

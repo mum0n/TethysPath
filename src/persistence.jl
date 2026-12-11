@@ -635,6 +635,7 @@ S_z(z) = \\exp\\left(-\\frac{(z - z_{\\text{opt}})^2}{2 \\sigma_z^2}\\right)
 - Strictly tapers to 0.0 for depths shallower than 20 m (`depth_min`)
   or deeper than 400 m (`depth_max`) via smooth cosine-taper windowing.
 """
+
 function calculate_habitat_suitability(
     temperature::Real,
     depth::Real;
@@ -646,41 +647,18 @@ function calculate_habitat_suitability(
     depth_max::Real = 400.0,
     temp_zero_threshold::Real = 10.0
 )::Float64
-    T = Float64(temperature)
-    z = abs(Float64(depth))
-
-    # Thermal suitability S_T
-    s_t = if T >= temp_zero_threshold
-        0.0
-    else
-        # 1 - logistic = 1 / (1 + exp(k * (T - T_half)))
-        raw_prob = 1.0 / (1.0 + exp(temp_steepness * (T - temp_half)))
-        # Smooth window cutoff to zero at temp_zero_threshold
-        if T > temp_half
-            w_t = 0.5 * (1.0 + cos(π * (T - temp_half) / (temp_zero_threshold - temp_half)))
-            raw_prob * w_t
-        else
-            raw_prob
-        end
-    end
-
-    # Bathymetric depth suitability S_z
-    s_z = if z <= depth_min || z >= depth_max
-        0.0
-    else
-        g_raw = exp(-0.5 * ((z - depth_opt) / depth_sigma)^2)
-        # Smooth edge windowing tapering strictly to 0 at depth_min and depth_max
-        w_z = if z < depth_opt
-            0.5 * (1.0 - cos(π * (z - depth_min) / (depth_opt - depth_min)))
-        else
-            0.5 * (1.0 + cos(π * (z - depth_opt) / (depth_max - depth_opt)))
-        end
-        g_raw * w_z
-    end
-
-    # Analytically bounded in [0.0, 1.0] by cosine taper windowing
-    return s_t * s_z
+    return TethysHabitat.habitat_suitability(
+        temperature, depth;
+        temp_half = temp_half,
+        temp_steepness = temp_steepness,
+        depth_opt = depth_opt,
+        depth_sigma = depth_sigma,
+        depth_min = depth_min,
+        depth_max = depth_max,
+        temp_zero_threshold = temp_zero_threshold
+    )
 end
+
 
 """
     build_geodata_habitat_suitability(
@@ -744,7 +722,7 @@ function build_geodata_habitat_suitability(
     # 2. Obtain bottom temperature interpolator
     temp_src = Symbol(temperature_source)
     verbose && println("Loading Tethys hydrographic temperature ($(temp_src))...")
-    hydro = Tethys.fetch_boundary_hydrography(
+    hydro = TethysClimateData.fetch_boundary_hydrography(
         temp_src;
         lon_range = lon_range,
         lat_range = lat_range,
@@ -912,7 +890,7 @@ function build_dynamic_geodata_hsi_series(
     temp_src = Symbol(temperature_source)
     for (t_idx, m) in enumerate(months)
         verbose && println("Evaluating Tethys bottom temperature for month $(m)...")
-        hydro_m = Tethys.fetch_boundary_hydrography(
+        hydro_m = TethysClimateData.fetch_boundary_hydrography(
             temp_src;
             lon_range = lon_range,
             lat_range = lat_range,

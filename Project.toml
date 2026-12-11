@@ -40,6 +40,8 @@ TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 Tethys = "013929ef-fbce-4b30-8473-b78df773f4d1"
 TethysBathy = "2efb55ec-9b79-4990-8a0a-a9567198e9e8"
 TethysBio = "bae43cc6-7657-4fb8-ab4c-0421eb5c519e"
+TethysClimateData = "a993483b-f8d7-4576-8f61-6c9fba4c3b74"
+TethysHabitat = "9d68d27a-a329-4fb1-a112-b87e04ce2b74"
 Turing = "fce5fe82-541a-59a6-adf8-730c64b5f9a0"
 Unitful = "1986cc42-f94f-5a68-af5c-568840ba703d"
 
@@ -51,6 +53,8 @@ RCall = "6f49c342-dc21-5d91-9882-a32aef131414"
 Tethys = {path = "../Tethys"}
 TethysBathy = {path = "../TethysBathy"}
 TethysBio = {path = "../TethysBio"}
+TethysClimateData = {path = "../TethysClimateData"}
+TethysHabitat = {path = "../TethysHabitat"}
 
 [extensions]
 TethysPathPlottingExt = "Plots"
@@ -66,6 +70,8 @@ GeometryBasics = "0.5.13"
 Serialization = "1.11.0"
 Tethys = "0.1"
 TethysBathy = "0.1"
+TethysClimateData = "0.1"
+TethysHabitat = "0.1"
 
 [extras]
 DynamicPPL = "366bfd00-2699-11ea-058f-f148b4cae6d8"

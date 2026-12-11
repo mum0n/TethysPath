@@ -110,7 +110,7 @@ Three conversions, one per input:
 | input | artefact | what moves |
 |---|---|---|
 | `tagging.jld2` (a `DataFrame`) | `tagging.arrow` | the event table, one row per observation |
-| `hsi.jld2` (`sims`, `years`, `auids`) | `hsi.zarr` | the suitability series as a `TethysDataset` |
+| HSI bundle (TethysHabitat repository, else `hsi.jld2`) | `hsi.zarr` | the suitability series as a `TethysDataset` |
 | `sppoly.jld2` (a `DataFrame`) | `sppoly.arrow` | the unit table |
 
 The array is written through `save_dataset` with declared dimensions rather than as a blob, so
@@ -219,10 +219,19 @@ function _movement_input_specs(;
                       key::Union{Nothing, String}}}
     pick(explicit, fallback) = isnothing(explicit) ? joinpath(input_dir, fallback) :
         explicit
+    # The canonical HSI lives in the TethysHabitat repository; the run-local
+    # hsi.jld2 is only the legacy source when nothing is stored there.
+    hsi_source = if hsi_file !== nothing
+        String(hsi_file)
+    else
+        entry = TethysHabitat.hsi_repository_product()
+        entry === nothing ? joinpath(input_dir, "hsi.jld2") :
+            TethysClimateData.dataset_location(entry)
+    end
     return [
         (name = "tagging", source = pick(tagging_file, "tagging.jld2"),
          target = "tagging.arrow", kind = :table, key = "tagging"),
-        (name = "hsi", source = pick(hsi_file, "hsi.jld2"),
+        (name = "hsi", source = hsi_source,
          target = "hsi.zarr", kind = :array, key = nothing),
         (name = "sppoly", source = pick(sppoly_file, "sppoly.jld2"),
          target = "sppoly.arrow", kind = :table, key = "sppoly"),
@@ -322,15 +331,10 @@ a calendar from. Storing them together is what makes the store self-describing: 
 that wanted the annual cycle could not rebuild it from a bare 707 x 27 x 5000 array.
 """
 function _assimilate_hsi(source::AbstractString, target::AbstractString; verbose::Bool = false)
-    bundle = JLD2.load(source)
-    hsi_key = haskey(bundle, "sims") ? "sims" :
-              haskey(bundle, "hsi") ? "hsi" :
-              haskey(bundle, "predictions") ? "predictions" : error(
-                  "$(source) holds none of sims/hsi/predictions; it holds " *
-                  "$(sort(collect(keys(bundle)))).")
-    sims = bundle[hsi_key]
-    years = something(_get_or_nothing(bundle, "years"), collect(1:size(sims, 2)))
-    auids = something(_get_or_nothing(bundle, "auids"), collect(1:size(sims, 1)))
+    bundle = TethysHabitat.read_hsi_bundle(source)
+    sims = bundle.hsi
+    years = isempty(bundle.years) ? collect(1:size(sims, 2)) : bundle.years
+    auids = bundle.auids
     length(auids) == size(sims, 1) || error(
         "$(source) has $(length(auids)) unit ids for $(size(sims, 1)) units.")
     length(years) == size(sims, 2) || error(
@@ -368,8 +372,6 @@ end
 _dim(name, coords, units, standard_name, dim_type) = Tethys.Dimension(
     name = name, size = length(coords), coords = coords,
     units = units, standard_name = standard_name, dim_type = dim_type)
-
-_get_or_nothing(d, k) = haskey(d, k) ? d[k] : nothing
 
 """
     read_assimilated_movement_inputs(; store_dir = movement_store_root())

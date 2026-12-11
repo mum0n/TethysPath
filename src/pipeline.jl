@@ -232,8 +232,15 @@ function load_movement_dataset(;
     actual_hsi = if hsi_file !== nothing
         hsi_file
     else
-        h_zarr = joinpath(dir, "hsi.zarr")
-        isdir(h_zarr) ? h_zarr : joinpath(dir, "hsi.jld2")
+        # The canonical series is the TethysHabitat repository product;
+        # run-local files are caches, and hsi.jld2 is the legacy last resort.
+        entry = TethysHabitat.hsi_repository_product()
+        if entry !== nothing
+            TethysClimateData.dataset_location(entry)
+        else
+            h_zarr = joinpath(dir, "hsi.zarr")
+            isdir(h_zarr) ? h_zarr : joinpath(dir, "hsi.jld2")
+        end
     end
 
     actual_sppoly = if sppoly_file !== nothing
@@ -990,7 +997,7 @@ end
         signed_depth_for_land = Float64[-Float64(e) for e in resharded_elev]
         bottom_temp = if !(hasproperty(bathy, :is_synthetic) && bathy.is_synthetic)
             try
-                hydro_woa = Tethys.fetch_boundary_hydrography(
+                hydro_woa = TethysClimateData.fetch_boundary_hydrography(
                     :woa23;
                     lon_range = (min_lon, max_lon),
                     lat_range = (min_lat, max_lat),
