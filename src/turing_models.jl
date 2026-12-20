@@ -649,7 +649,9 @@ function log_movement_likelihood(
 end
 
 function _log_movement_prior(v::Float64, d::Float64, g::Float64)::Float64
-    (v < 0.0 || v > 0.95 || d < 0.0) && return -Inf
+    in_support =
+        isfinite(v) && 0.0 <= v <= 0.95 && isfinite(d) && d >= 0.0 && isfinite(g)
+    in_support || return -Inf
     p_v = Distributions.logpdf(truncated(Distributions.Normal(0.3, 0.2), 0.0, 0.95), v)
     p_d = Distributions.logpdf(truncated(Distributions.Normal(0.1, 0.2), 0.0, Inf), d)
     p_g = Distributions.logpdf(Distributions.Normal(1.0, 1.0), g)
@@ -662,7 +664,7 @@ end
 Lightweight multi-chain MCMC container storing `(n_samples, n_vars, n_chains)`
 posterior draws with parameter names `[:mu_velocity, :mu_diffusion, :mu_gamma]`
 and diagnostics `[:lp, :acceptance_rate]`. Supports `size`, `keys`, `getindex`,
-and `Array` so it interoperates seamlessly with `posterior_kernel_draws`,
+and `Array` so it interoperates directly with `posterior_kernel_draws`,
 `compute_chain_diagnostics`, and Zarr checkpoints without external chain-type
 dependencies.
 """

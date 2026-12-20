@@ -12,7 +12,6 @@ bibliography: references.bib
 link-citations: true
 toc: true
 toc-depth: 3
-numbersections: true
 documentclass: article
 geometry: margin=1in
 ---
@@ -101,7 +100,7 @@ This formulation is the discrete-graph analogue of a continuous Advection-Diffus
 
 ## 3.2. Parameterization, Priors, and Multi-Day Observation Model
 
-To keep priors physically interpretable and ensure $\alpha \in [0, 1]$ and $\rho \in (0, 1]$ without constrained simplex transforms, `Turing.jl` [@Gelman_et_al_2013] samples three unconstrained or truncated latent quantities $(v, D, \gamma)$:
+To keep priors physically interpretable and ensure $\alpha \in [0, 1]$ and $\rho \in [0.01, 0.95]$ without constrained simplex transforms, `Turing.jl` [@Ge_et_al_2018] samples three unconstrained or truncated latent quantities $(v, D, \gamma)$:
 
 $$v \sim \mathcal{N}_{[0, 0.95]}(0.3, 0.2^2), \qquad D \sim \mathcal{N}_{[0, \infty)}(0.1, 0.2^2), \qquad \gamma \sim \mathcal{N}(1.0, 1.0^2),$$
 
@@ -116,7 +115,7 @@ $$\alpha = \frac{v}{v + D + \epsilon}, \qquad \rho = \operatorname{clamp}\!\left
 | $H_u$ | $[0, 1]$ (dimensionless) | Local Habitat Suitability Index (`0.50` in unsurveyed `cfagulf.dat`, `<= 0.01` out-of-depth) |
 | $v, D$ | $[0, 0.95]$, $[0, \infty)$ | Latent advective and diffusive rate parameters |
 | $\alpha$ | $[0, 1]$ | Fraction of departing movement governed by habitat gradient vs. isotropic diffusion |
-| $\rho$ | $(0, 1]$ | Daily probability of remaining in the current 5 km cell |
+| $\rho$ | $[0.01, 0.95]$ | Daily probability of remaining in the current 5 km cell |
 | $\gamma$ | $\mathbb{R}$ | Softmax sensitivity to $\Delta H_{uv} = H_v - H_u$ (inverse temperature $1/\gamma$ in `TethysBio`) |
 | $w_{\text{eff}}(u)$ | $[0.05, 1]$ | Smoothed relative commercial pot-trap effort weight (`BIO` stratum only) |
 
@@ -128,7 +127,7 @@ In the modality-stratified analysis (`fit_datasource_stratified_kernels!`), both
 
 $$\mathbb{P}_{\text{mod}}(Y = u_{\text{rec}} \mid X_0 = u_{\text{rel}}, k) = \frac{w_{\text{mod}}(u_{\text{rec}})\, [\mathbf{P}^k]_{u_{\text{rel}}, u_{\text{rec}}}}{\sum_{u=1}^S w_{\text{mod}}(u)\, [\mathbf{P}^k]_{u_{\text{rel}}, u}}.$$
 
-Posterior draws are generated across `4` parallel chains via Vihola (2012) Robust Adaptive Metropolis (`sample_adaptive_movement_mcmc`) in unconstrained space $(\operatorname{logit}(v/0.95), \log D, \gamma)$ with exact Jacobian adjustments, adapting the $3 \times 3$ proposal Cholesky factor during warmup (`200` iterations, target acceptance `0.25`) and freezing it during sampling (`400` draws per chain = `1,600` pooled draws). Convergence is audited via per-parameter ESS and multi-chain split-$\hat{R}$, and predictive skill is evaluated via both in-sample posterior predictive KL divergence $\mathrm{KL}(p_{\text{obs}} \parallel p_{\text{pred}}^{(s)})$ [@Kullback_Leibler_1951] and tag-grouped 5-fold held-out cross-validation (`cross_validate_movement_model`).
+Posterior draws are generated across `4` parallel chains via the Robust Adaptive Metropolis (RAM) of Vihola (2012) [@Vihola_2012] (`sample_adaptive_movement_mcmc`) in unconstrained space $(\operatorname{logit}(v/0.95), \log D, \gamma)$ with exact Jacobian adjustments, adapting the $3 \times 3$ proposal Cholesky factor during warmup (`200` iterations, target acceptance `0.25`) and freezing it during sampling (`400` draws per chain = `1,600` pooled draws). Convergence is audited via per-parameter ESS and multi-chain split-$\hat{R}$, and predictive skill is evaluated via both in-sample posterior predictive KL divergence $\mathrm{KL}(p_{\text{obs}} \parallel p_{\text{pred}}^{(s)})$ [@Kullback_Leibler_1951] and tag-grouped 5-fold held-out cross-validation (`cross_validate_movement_model`).
 
 ## 3.3. Unified Derived Operators (From $\mathbf{P}$ to Trajectories, Corridors, and Connectivity)
 
@@ -187,7 +186,7 @@ Every simplifying assumption in Section 3 carries concrete diagnostic consequenc
 
 - **Spatial sampling bias and imperfect effort correction**: Acoustic detections (`OTN`) are confined to fixed receiver gates, producing `84.4%` apparent within-cell stationarity at 5 km resolution, whereas commercial pot recaptures (`BIO`) occur only where and when fishing fleets deploy traps. In the `BIO` likelihood, the effort proxy $\mathbf{w}_{\text{eff}}$ is smoothed from observed tag-capture density rather than independent commercial logbook trap-haul effort; unfished habitats with zero tag returns can therefore remain partially confounded with low visitation probability.
 - **Conditioning on observed recaptures without explicit mortality or tag loss**: The primary categorical likelihood models destination cell conditional on recapture, implicitly assuming spatially uniform natural mortality, fishing mortality, tag shedding, and reporting rates across management areas. Regions with higher harvest exploitation rates naturally generate more recaptures per unit resident abundance, which can bias inferred net directional flow toward heavily fished zones unless separated via the optional multistate Cormack-Jolly-Seber (`:recapture`) model.
-- **Low MCMC effective sample size (`ESS ~ 3`)**: Prior-scaled isotropic random-walk Metropolis-Hastings achieved stable acceptance (`0.54-0.62`) over `300-500` draws, but strong posterior correlation among $(v, D, \gamma)$ induces high autocorrelation. Posterior means are stable across runs, yet 95% credible intervals may understate tail uncertainty until adaptive-covariance proposals or gradient-based sampling (`NUTS` over cached sparse sensitivities) replace isotropic random-walk updates.
+- **Residual MCMC autocorrelation and incomplete convergence**: Despite covariance adaptation during warmup (Section 3.2), strong posterior correlation among $(v, D, \gamma)$ leaves effective sample sizes of `18-65` and split-$\hat{R}$ up to `2.29` on the pooled and `BIO` chains (Section 5.1). Posterior means are stable across runs, yet 95% credible intervals may understate tail uncertainty until longer warmup (`>= 500` draws) or gradient-based sampling (`NUTS` over cached sparse sensitivities) is used.
 
 ## 4.3. Spatial and Environmental Limitations
 
@@ -306,7 +305,7 @@ Contrasting `OTN` acoustic arrays with `BIO` commercial pot recaptures demonstra
 ```text
 [Phase 1] load_movement_data              -- Telemetry ingestion, 1.25' land/lake mask, edge severing,
                                              shoreline polygon clipping, homogeneous cfagulf.dat HSI
-[Phase 2] fit_movement_models             -- Pooled & stratified OTN vs. BIO (effort-offset) RW-MH MCMC
+[Phase 2] fit_movement_models             -- Pooled & stratified OTN vs. BIO (effort-offset) RAM MCMC
 [Phase 3] extract_transition_kernels      -- Posterior P_kernel, movement_checkpoint.zarr, :agent projection
 [Phase 4] reconstruct_paths_and_diagnostics -- Conditioned Markov bridges (:bridge), corridors, bottlenecks B(u)
 [Phase 5] compute_advanced_diagnostics /  -- Kirchhoff circuit flow (:circuit), canalization K(u), 1-yr P^365
@@ -335,7 +334,7 @@ julia --project=. TethysPathRun.jl --config=configs/snowcrab.toml --figures-only
 | `hex_radius_km` / `depth_range` | `5.0` / `[25.0, 350.0]` | Hexagonal lattice circumradius (km) and benthic depth window (m) |
 | `depth_barrier_mode` / `hsi_ood_floor` | `:hsi_only` / `0.01` | Preserves marine connectivity while penalizing out-of-depth units via HSI |
 | `path_methods` / `max_paths` | `[:bridge]` / `300` | Conditioned Markov-bridge (`:bridge`) or Viterbi (`:viterbi`) routing |
-| `n_samples` / `n_warmup` / `mh_proposal_scale` | `500` / `100` / `0.05` | MCMC posterior draw count, warmup, and prior-scaled RW-MH step width |
+| `n_samples` / `n_warmup` / `mh_proposal_scale` | `400` / `200` / `0.15` | MCMC posterior draw count, warmup, and initial RAM proposal scale |
 | `diagnostics` | `[:circuit, :bottlenecks, :validation]` | Post-fit diagnostics (plus optional `:bayesian_ensemble`, `:connectivity`, `:recapture`) |
 | `fpt_step_years` | `1 / 365.25` | Duration of one transition kernel step in years |
 | `region_labels` / `region_polygon_files` | `["N-ENS", "S-ENS", "4X", "CFA19 / S.Gulf"]` | Management polygons (`inputs/cfa*.dat`) for annual connectivity |

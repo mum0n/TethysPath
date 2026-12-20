@@ -11,8 +11,8 @@
 #   make view       open the PDF
 #   make clean      remove LaTeX and pandoc intermediates
 #
-# Requirements: pandoc, and a LaTeX installation providing pdflatex (the
-# document declares lualatex; use `make PDFENGINE=lualatex` if needed).
+# Requirements: pandoc, and a LaTeX installation providing lualatex (the
+# PDF target).
 # Figure generation needs Julia with the project environment and the input
 # datasets under inputs/.
 # =============================================================================
@@ -30,7 +30,7 @@ OUTPUT_DIR  ?= $(FIGDIR)
 FIG_PROJECT ?= .
 
 PANDOC      ?= pandoc
-PDFENGINE   ?= pdflatex
+PDFENGINE   ?= lualatex
 JULIA       ?= julia
 
 PANDOC_COMMON = --from=markdown+tex_math_dollars+tex_math_single_backslash --citeproc --bibliography=$(BIB)

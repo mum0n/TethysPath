@@ -113,7 +113,7 @@ n_samples = 200               # Number of posterior MCMC draws
 n_warmup = 100                # Number of warmup/burn-in iterations
 seed = 42                     # Master RNG seed for reproducibility
 n_ensemble = 50               # Number of draws for Bayesian path ensemble
-mh_proposal_scale = 0.05      # Random-walk Metropolis-Hastings proposal scale
+mh_proposal_scale = 0.05      # Initial proposal scale for adaptive Metropolis (RAM)
 
 # -----------------------------------------------------------------------------
 # Habitat Suitability Uncertainty

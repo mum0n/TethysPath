@@ -172,8 +172,4 @@ export
 
 include("cli.jl")
 
-function __init__()
-    Random.seed!(42)
-end
-
 end # module TethysPath

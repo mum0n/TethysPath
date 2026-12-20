@@ -32,16 +32,16 @@ $\mathbf{P} \in [0, 1]^{S \times S}$.
   two-dimensional marine diffusion rather than collapsing onto shortest-path
   channels.
 - **Bayesian transition kernel inference**: Infers advection weight
-  $\alpha \in [0, 1]$, residence probability $\rho \in [0, 1)$, and
+  $\alpha \in [0, 1]$, residence probability $\rho \in [0.01, 0.95]$, and
   habitat-gradient sensitivity $\gamma \in \mathbb{R}$ via `Turing.jl`, both
   pooled across all records and stratified between fishery-independent acoustic
   receiver arrays (`datasource == "otn"`) and commercial pot-trap recaptures
   (`datasource == "bio"`, incorporating an empirical trap-effort offset).
-- **Conditioned trajectory reconstruction and marine B-spline smoothing**:
+- **Conditioned trajectory reconstruction and marine spline smoothing**:
   Samples conditioned forward-backward Markov bridges and Viterbi
   maximum-probability paths across marine edges, and constructs locally smoothed
-  quadratic B-spline trajectories (guarded against shoreline excursions) for
-  every mark-recapture event stratified by time at liberty.
+  centripetal Catmull-Rom spline trajectories (guarded against shoreline
+  excursions) for every mark-recapture event stratified by time at liberty.
 - **Directional, environmental, and corridor diagnostics**: Evaluates spatially
   discretized $100 \times 100\text{ km}$ compass bearing roses and Rayleigh
   uniformity tests, projects displacement vectors onto local bathymetric
@@ -76,7 +76,7 @@ Execution in `run_movement_analysis` proceeds sequentially through six stages:
    polygon memberships.
 2. **Bayesian kernel estimation (`fit_movement_models`)**: Samples pooled and
    data-source-stratified (`otn` vs. `bio`) discrete-time Markov transition models
-   using prior-scaled random-walk Metropolis-Hastings proposals and $k$-step
+   using prior-scaled Robust Adaptive Metropolis (RAM) proposals and $k$-step
    forward probability caches.
 3. **Transition operator extraction (`extract_transition_kernels`)**: Assembles
    posterior-mean and per-draw transition matrices $\mathbf{P}$, writes

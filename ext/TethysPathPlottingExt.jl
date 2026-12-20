@@ -19,10 +19,10 @@ using TethysPath
 using Plots
 using Statistics: mean
 
-# Concrete arity is more specific than the base `args...` fallback, so these
-# definitions add methods rather than overwriting the base ones.
+# The base package owns the public entry points and their fallback errors;
+# these private implementations are what those entry points dispatch to.
 
-function TethysPath.plot_posterior_predictive_check(ppc, output_dir)
+function _plot_posterior_predictive_check_impl(ppc, output_dir)
     mkpath(output_dir)
     plot_file = joinpath(output_dir, "posterior_predictive_diagnostics.png")
 
@@ -38,7 +38,7 @@ function TethysPath.plot_posterior_predictive_check(ppc, output_dir)
     return plot_file
 end
 
-function TethysPath._ad_ratio_histogram_via_plots(
+function _ad_ratio_histogram_via_plots(
     advection_field::AbstractVector{<:Real},
     diffusion_field::AbstractVector{<:Real}
 )

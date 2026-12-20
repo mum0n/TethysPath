@@ -719,13 +719,13 @@ end
 
 Generates a diagnostic histogram of the Advection-to-Diffusion ratio across spatial units.
 Only `mode = :plots` is implemented; `:leaflet` / `:html` raise, because the
-  figure they would produce is not written. See FIGURE_CONVENTIONS.md.
+  figure they would produce is not written.
 """
 function plot_ad_ratio_distribution(advection_field::AbstractVector{<:Real},
   diffusion_field::AbstractVector{<:Real}; mode::Symbol=:plots)
-    mode === :leaflet || mode === :html && error(
-        "The interactive Leaflet form of this figure is not implemented; the " *
-        "conventions it would need are in FIGURE_CONVENTIONS.md. Use mode = :plots.")
+    mode in (:leaflet, :html) && error(
+        "The interactive Leaflet form of this figure is not implemented. " *
+        "Use mode = :plots.")
     # One implementation, in the Plots extension. The base previously carried a
     # line-for-line copy of it, which drifted; delegating means one place to fix.
     # The extension loads when `Plots` is present, so a clear error beats a
@@ -2995,7 +2995,7 @@ end
 
 Computes a time-independent (infinite-horizon) connectivity corridor representing the 
 probability of ever visiting a spatial unit `x` en route from `release` to `recapture`.
-This leverages the fast sparse resolvent transition method.
+This uses the fast sparse resolvent transition method.
 """
 function predict_steady_state_corridor(
     P::AbstractMatrix{<:Real},
@@ -5800,7 +5800,7 @@ end
 """
     compute_effective_dispersal_area(loaded, kernels; horizon_steps=nothing, step_years=1/365.25) -> NamedTuple
 
-Compute the multi-step (default 1-year, `K = round(Int, 1 / step_years)`) destination
+Compute the multi-step (default 1-year, `K = max(1, round(Int, 1 / step_years))`) destination
 Shannon entropy and effective dispersal area (Hill number of order 1) for every active
 marine unit under the fitted transition operator `P`:
 
@@ -7086,11 +7086,11 @@ function plot_posterior_predictive_check(ppc, output_dir)::String
     ext === nothing && throw(ArgumentError(
         "plot_posterior_predictive_check requires `Plots` to be loaded."
     ))
-    return TethysPath.plot_posterior_predictive_check(ppc, output_dir)
+    return ext._plot_posterior_predictive_check_impl(ppc, output_dir)
 end
 
 """
-    cross_validate_movement_model(loaded, params; n_folds=5, n_samples=250, n_warmup=120)
+    cross_validate_movement_model(loaded, params; n_folds=5, n_samples=150, n_warmup=80)
 
 Performs tag-grouped K-fold held-out cross-validation of the three-parameter
 movement kernel so all records from a given individual stay in the same fold.
