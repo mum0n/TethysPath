@@ -1751,17 +1751,15 @@ function _render_tessellation_html(
            (depth !== nothing ? Float64.(depth) : ones(Float64, mesh.n_units))
     label = hsi !== nothing ? "HSI" : (depth !== nothing ? "Depth (m)" : "Unit")
 
-    # Delegate to TethysPlots if already loaded in the session
-    tp_id = Base.PkgId(Base.UUID("0e2c882d-e859-4e84-bf15-b0abe2d12c71"), "TethysPlots")
-    if haskey(Base.loaded_modules, tp_id) && polys !== nothing
-        tp = Base.loaded_modules[tp_id]
-        m = tp.leaflet_choropleth(
+    # Render through TethysPlots, which is always available through Tethys
+    if polys !== nothing
+        m = TethysPlots.leaflet_choropleth(
             polys, vals;
             title = String(title),
             colorbar_label = label,
             dark_mode = dark_mode
         )
-        return tp.save_html(m, output_file)
+        return TethysPlots.save_html(m, output_file)
     end
 
     # Lightweight self-contained Leaflet HTML fallback

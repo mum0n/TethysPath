@@ -30,8 +30,7 @@ using FFTW
 using JLD2
 using Turing
 using Tethys
-using TethysBathy
-using TethysClimateData
+using Tethys: TethysBathy, TethysClimateData, TethysPlots
 using TethysHabitat
 using Tethys: point_in_polygon, polygons_intersect
 import TethysBio
