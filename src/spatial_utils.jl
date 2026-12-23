@@ -720,11 +720,12 @@ function load_open_bathymetry(;
     elev = zeros(Float64, nx, ny)
     loaded_from_file = false
     # Check for Tethys or file-based ingestion
-    if source in (:etopo, :etopo2022, :geodata, "etopo", "etopo2022", "geodata")
+    if source in (:etopo, :etopo2022, :nwa, :geodata, "etopo", "etopo2022", "nwa", "geodata")
+        bathy_src = lowercase(string(source)) == "nwa" ? :nwa : :etopo
         try
             bathy = TethysBathy.resolve_bathymetry_field(
                 region = (min_lon, max_lon, min_lat, max_lat),
-                source = :etopo,
+                source = bathy_src,
                 verbose = false
             )
             itp = Tethys.get_bathymetry_interpolator(bathy.dataset)

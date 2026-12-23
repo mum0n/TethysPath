@@ -2,11 +2,8 @@
 # TethysPath Comprehensive Test Suite Orchestrator
 # ==============================================================================
 
-const RUNNING_UNDER_PKG_TEST =
-    basename(dirname(Base.active_project())) == "test" &&
-    dirname(dirname(Base.active_project())) == dirname(@__DIR__)
-if !RUNNING_UNDER_PKG_TEST
-    import Pkg
+if Base.find_package("TethysPath") === nothing
+    @eval import Pkg
     Pkg.activate(joinpath(@__DIR__, ".."); io = devnull)
     Pkg.instantiate(; io = devnull)
 end

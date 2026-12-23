@@ -81,7 +81,7 @@ function movement_store_status(;
     rows = NamedTuple[]
     for s in specs
         target = joinpath(store_dir, s.target)
-        hit = isfile(s.source)
+        hit = ispath(s.source)
         stored_present = s.kind == :array ? isdir(target) : isfile(target)
         up_to_date = stored_present && hit && (mtime(target) >= mtime(s.source))
         push!(rows, (name = s.name, source = s.source, target = target,
@@ -135,7 +135,7 @@ function assimilate_movement_inputs(;
 )::NamedTuple
     specs = _movement_input_specs(; input_dir = input_dir, tagging_file = tagging_file,
                                   hsi_file = hsi_file, sppoly_file = sppoly_file)
-    missing = [s.name for s in specs if !isfile(s.source)]
+    missing = [s.name for s in specs if !ispath(s.source)]
     isempty(missing) || error(
         "Input file(s) not found: $(missing). Nothing can be assimilated without its " *
         "source, and a partial store is worse than none because the analysis would run " *
@@ -147,7 +147,7 @@ function assimilate_movement_inputs(;
 
     for s in specs
         target = joinpath(store_dir, s.target)
-        if !force && isfile(s.source)
+        if !force && ispath(s.source)
             present = s.kind == :array ? isdir(target) : isfile(target)
             if present && mtime(target) >= mtime(s.source)
                 push!(skipped, s.name)
