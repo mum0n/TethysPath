@@ -1264,12 +1264,15 @@ end
         synthetic_depths = hasproperty(bathy, :is_synthetic) && bathy.is_synthetic
         if synthetic_depths
             out_of_depth = falses(length(depths_vec))
+            reason = params.bathymetry_source === nothing ?
+                "bathymetry_source is unset, so load_open_bathymetry defaulted to source=:synthetic" :
+                "requested bathymetry_source=$(repr(params.bathymetry_source)) failed to load and fell back to synthetic (check the warning above)"
             @error """
-                  Bathymetry is SYNTHETIC (load_open_bathymetry defaulted to \
-                  source=:synthetic), so depth is not used to restrict the spatial \
-                  domain or to sever connectivity: the domain is the configured \
-                  footprint minus land, and depth_barrier_mode has no effect. \
-                  Supply a measured depth grid to restrict by depth.
+                  Bathymetry is SYNTHETIC ($(reason)), so depth is not used to \
+                  restrict the spatial domain or to sever connectivity: the \
+                  domain is the configured footprint minus land, and \
+                  depth_barrier_mode has no effect. Supply a measured depth \
+                  grid covering the requested domain to restrict by depth.
                   """ maxlog = 1
             verbose && println(
                 "  Depth window NOT applied: bathymetry is synthetic, not measured."
