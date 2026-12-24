@@ -3,8 +3,8 @@
 Discrete-space animal movement inference, conditioned Markov-bridge trajectory
 reconstruction, and spatial connectivity analysis in Julia.
 
-Bathymetry and shoreline products are resolved through the shared
-`TethysBathy` repository rather than fetched independently.
+Bathymetry and shoreline products are resolved through `Tethys.jl`
+(`TethysBathy` submodule) rather than fetched independently.
 
 Live dashboard: https://mum0n.github.io/TethysPath/
 
@@ -137,13 +137,16 @@ julia --project=. TethysPathRun.jl --config=configs/snowcrab.toml --figures-only
 The `Makefile` mirrors the Tethys manuscript build:
 
 ```powershell
-make            # build TethysPath.pdf
-make pdf        # build TethysPath.pdf
-make html       # build a standalone HTML version
-make docx       # build a Word version
-make epub       # build an EPUB version
-make run        # run the full pipeline into media/
-make figures    # regenerate dashboards and figures from the saved checkpoint
+make             # build TethysPath.pdf
+make pdf         # build TethysPath.pdf
+make html        # build a standalone HTML version
+make docx        # build a Word version
+make epub        # build an EPUB version
+make test        # run the Julia test suite
+make instantiate # instantiate the Julia project environment
+make run         # run the full pipeline into media/
+make figures     # regenerate dashboards and figures from the saved checkpoint
+make gh-pages    # publish dashboard and sidecar to gh-pages (override DASH_DIR as needed)
 ```
 
 `make run` and `make figures` write to `media/` by default (`OUTPUT_DIR`); the

@@ -239,15 +239,15 @@ Complementing individual smoothed trajectories, three probabilistic spatial fiel
 
 | Spatial Diagnostic | Active Units ($> 0$) | Median | 90th Pct | 99th Pct | Maximum | Flagged Hotspots |
 |:-------------------|:---------------------|:-------|:---------|:---------|:--------|:-----------------|
-| Markov Bridge Transit Corridors $C(u)$ | 2,848 / 3,487 | 0.00691 | 0.1845 | 0.8078 | 5.561 | 256 Core Corridors ($\ge P_{92}$) |
-| Corridor Canalization $K(u)$ | 3,069 / 3,487 | 0.0296 | 0.1802 | 0.4326 | 1.000 | 318 Conduits ($\ge P_{90}$) |
-| Directed Flux Bottlenecks $B(u)$ | 1,226 / 3,487 | 0.0000 | 0.2842 | 1.636 | 7.245 | 123 Bottlenecks ($B \ge 0.742$) |
-| Interior Circuit Current $J^{\text{int}}(u)$ ($\hat{\gamma} = 4.42$) | 3,171 / 3,487 | 0.00102 | 0.00774 | 0.02015 | 0.06694 | 149 Robust Pinch-Points ($P \ge 0.80$, top 5%) |
-| 1-Yr Effective Dispersal $A_{\text{eff}}(u)$ ($\text{km}^2$) | 3,487 / 3,487 | 25,036 | 35,739 | 43,720 | 46,310 | — (continuous linear scale) |
-| Forward Agent Space-Use (visit prob.) | 1,778 / 3,487 | 0.005 | 0.035 | 0.085 | 0.285 | — (unconditioned `:agent` rollout) |
+| Corridor Transit Density $C(u)$ (Phase 5c) | 2,323 / 3,487 | 0.00298 | 0.3352 | 1.5866 | 7.193 | 186 Core Corridors ($\ge P_{92}$ of positive) |
+| Corridor Canalization $K(u)$ | 2,586 / 3,487 | 0.0167 | 0.1949 | 0.4612 | 1.000 | 290 Conduits (`is_conduit = true`) |
+| Directed Flux Bottlenecks $B(u)$ | — | — | — | — | — | 114 Bottlenecks ($B \ge 0.7193$, peak transit 38.85 tag equiv.) |
+| Interior Circuit Current $J^{\text{int}}(u)$ ($\hat{\gamma} = 3.84$) | — | — | — | — | 0.06414 | 160 Critical (top 5%), 149 Robust ($P \ge 0.80$) |
+| 1-Yr Effective Dispersal $A_{\text{eff}}(u)$ ($\text{km}^2$) | 3,487 / 3,487 | 12,687 | 19,023 | 22,610 | 25,570 | (continuous linear scale) |
+| Forward Agent Space-Use (visit prob.) | 1,275 / 3,487 | 0.000 | 0.010 | 0.040 | 0.260 | (unconditioned `:agent` rollout, peak unit 2159) |
 
-- **Cumulative Markov Bridge Transit Corridors ($C(u)$)**: Summing interior bridge occupancy across sampled tags ($\tau \in \{1, \dots, K-1\}$, excluding endpoints) maps the full probabilistic in-transit cloud rather than single deterministic routes. Across the `3,487` marine units, `2,848` carry positive transit density (`median = 0.00691`, `p99 = 0.8078`, `max = 5.561`), and `256` core corridor cells ($\ge 92\text{nd}$ percentile of positive density) trace continuous shelf-scale pathways linking eastern Cape Breton, Misaine/Emerald Basins, and the Southern Gulf. Because bridge density is conditioned on observed mark-recapture endpoints, bright corridors reflect both favourable habitat connectivity and spatial tagging coverage; dark regions may reflect either habitat avoidance or sparse bracketing endpoints.
-- **Corridor Canalization ($K(u)$)**: Weighting bridge density by directional focus $(1 - 0.5\,H(u))$ isolates `318` narrow, habitat-guided conduits (`median = 0.0296`, `p99 = 0.4326`, `max = 1.000`) from broad diffusive basins where crabs spread isotropically.
+- **Cumulative Markov Bridge Transit Corridors ($C(u)$)**: Summing interior bridge occupancy across sampled tags ($\tau \in \{1, \dots, K-1\}$, excluding endpoints) maps the full probabilistic in-transit cloud rather than single deterministic routes. In the Phase 5c validation output (`corridor_canalization_summary.csv`, `300` OD pairs x `8` draws), `2,323` of `3,487` marine units carry positive transit density (`median = 0.00298`, `p90 = 0.3352`, `p99 = 1.5866`, `max = 7.193`), tracing continuous shelf-scale pathways linking eastern Cape Breton, Misaine/Emerald Basins, and the Southern Gulf. Because bridge density is conditioned on observed mark-recapture endpoints, bright corridors reflect both favourable habitat connectivity and spatial tagging coverage; dark regions may reflect either habitat avoidance or sparse bracketing endpoints.
+- **Corridor Canalization ($K(u)$)**: Weighting bridge density by directional focus $(1 - 0.5\,H(u))$ isolates `290` narrow, habitat-guided conduits (`2,586` active units, `median = 0.0167`, `p90 = 0.1949`, `p99 = 0.4612`, `max = 1.000`) from broad diffusive basins where crabs spread isotropically.
 - **1-Year Entropy-Effective Dispersal Area ($A_{\text{eff}}(u)$)**: Unlike 1-step outgoing entropy (which saturated near `1.0` across `99%` of the shelf), propagating $\mathbf{P}_m^{365}$ under the converged kernel ($\hat{\rho} = 0.900$) resolves more than an order of magnitude in annual spatial mixing (`1,351.0` to `25,569.8 km²`, equivalent circular radii $r_{\text{eff}}$ of `20.7` to `90.2 km`; `p10 = 5,892.1 km²`, `median = 12,686.8 km²` / $r_{\text{eff}} = 63.6\text{ km}$, `p90 = 19,022.9 km²`). Because $A_{\text{eff}}$ is an entropy-effective footprint that incorporates advective spreading and heavy distribution tails, its median radius ($63.6\text{ km}$) is naturally larger than the purely diffusive Gaussian scale $\sqrt{4 D_{\text{eff}} t} \approx 20\text{ km}$ implied by $D_{\text{eff}} = 99.5\text{ km}^2\,\text{yr}^{-1}$.
 
 ## 5.5. Interior Kirchhoff Circuit Current Density, Structural Bottlenecks, and Pinch-Points
@@ -382,8 +382,11 @@ make pdf        # build TethysPath.pdf
 make html       # standalone HTML with MathJax
 make docx       # Word version
 make epub       # EPUB version
+make test       # run the Julia test suite
+make instantiate # instantiate the Julia project environment
 make run        # full pipeline into media/
 make figures    # re-render dashboards and figures from the saved checkpoint
+make gh-pages   # publish dashboard and sidecar to gh-pages (override DASH_DIR as needed)
 ```
 
 `make run` executes all six phases and writes the Zarr checkpoints, CSV tables,
